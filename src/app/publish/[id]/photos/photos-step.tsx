@@ -42,7 +42,7 @@ function byPosition(a: GalleryPhoto, b: GalleryPhoto) {
 }
 
 /**
- * Publish flow, step 2 (US-18.F1 / F2). Choose photos (JPG/PNG, 5 MB, 15 at most, checked before
+ * Publish flow, step 2 (US-18.F1 / F2), and the photos of the edit page (US-19.F2). Choose photos (JPG/PNG, 5 MB, 15 at most, checked before
  * uploading), see them while they upload, see the server's error next to each one that fails,
  * then arrange the gallery and publish. Uploads go straight to the storage (docs/api.md).
  *
@@ -52,9 +52,15 @@ function byPosition(a: GalleryPhoto, b: GalleryPhoto) {
 export function PhotosStep({
   propertyId,
   initialPhotos,
+  showPublish = true,
 }: {
   propertyId: string;
   initialPhotos: GalleryPhoto[];
+  /**
+   * The "Publish listing" button of the publish flow. Off on the edit page (US-19.F2), where the
+   * listing may already be published and each photo change is saved on its own.
+   */
+  showPublish?: boolean;
 }) {
   const [photos, setPhotos] = useState(initialPhotos);
   const [uploads, setUploads] = useState<PendingUpload[]>([]);
@@ -319,33 +325,35 @@ export function PhotosStep({
         onBusyChange={setGalleryBusy}
       />
 
-      <form action={publishAction} className="border-t border-slate-200 pt-6">
-        <input type="hidden" name="propertyId" value={propertyId} />
-        {publishState.error && (
-          <p
-            role="alert"
-            className="mb-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700"
+      {showPublish && (
+        <form action={publishAction} className="border-t border-slate-200 pt-6">
+          <input type="hidden" name="propertyId" value={propertyId} />
+          {publishState.error && (
+            <p
+              role="alert"
+              className="mb-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700"
+            >
+              {publishState.error}
+            </p>
+          )}
+          {photos.length === 0 && uploading === 0 && (
+            <p className="mb-4 text-sm text-slate-600">
+              Photos are optional, but listings with photos get more visits.
+            </p>
+          )}
+          <button
+            type="submit"
+            disabled={busy || isPublishing}
+            className="w-full rounded-full bg-emerald-700 px-6 py-3 font-medium text-white hover:bg-emerald-800 disabled:opacity-60 sm:w-auto"
           >
-            {publishState.error}
-          </p>
-        )}
-        {photos.length === 0 && uploading === 0 && (
-          <p className="mb-4 text-sm text-slate-600">
-            Photos are optional, but listings with photos get more visits.
-          </p>
-        )}
-        <button
-          type="submit"
-          disabled={busy || isPublishing}
-          className="w-full rounded-full bg-emerald-700 px-6 py-3 font-medium text-white hover:bg-emerald-800 disabled:opacity-60 sm:w-auto"
-        >
-          {isPublishing
-            ? "Publishing…"
-            : uploading > 0
-              ? "Wait for the uploads to finish"
-              : "Publish listing"}
-        </button>
-      </form>
+            {isPublishing
+              ? "Publishing…"
+              : uploading > 0
+                ? "Wait for the uploads to finish"
+                : "Publish listing"}
+          </button>
+        </form>
+      )}
     </div>
   );
 }

@@ -55,7 +55,7 @@ const CHECKBOX_FIELDS = [
   "isFurnished",
 ] as const satisfies readonly PropertyFormField[];
 
-/** An empty form, for the publish page. US-19 (edit) can start from the listing instead. */
+/** An empty form, for the publish page. The edit page (US-19) starts from `toPropertyFormValues`. */
 export const emptyPropertyFormValues: PropertyFormValues = {
   title: "",
   listingType: "",
@@ -75,6 +75,59 @@ export const emptyPropertyFormValues: PropertyFormValues = {
   hasParking: false,
   isFurnished: false,
 };
+
+/** The listing fields the edit form (US-19.F2) starts from, as `property.byId` returns them. */
+export type PropertyFormSource = {
+  title: string;
+  listingType: string;
+  propertyType: string;
+  priceCents: number;
+  areaM2: number | null;
+  bedrooms: number | null;
+  bathrooms: number | null;
+  floor: string | null;
+  address: string;
+  neighborhood: string | null;
+  city: string;
+  province: string;
+  postalCode: string | null;
+  description: string;
+  hasElevator: boolean;
+  hasParking: boolean;
+  isFurnished: boolean;
+};
+
+/**
+ * The form prefilled with a saved listing (US-19.F2): the price back in whole euros and empty
+ * strings for what the listing doesn't have, so `readPropertyForm` reads it back unchanged. 0 is
+ * a real value (a studio has 0 bedrooms) and stays "0".
+ */
+export function toPropertyFormValues(
+  property: PropertyFormSource,
+): PropertyFormValues {
+  const text = (value: number | string | null) =>
+    value == null ? "" : String(value);
+  return {
+    title: property.title,
+    listingType: property.listingType,
+    propertyType: property.propertyType,
+    // Always whole euros: the form only accepts whole euros, so it never had cents.
+    price: String(Math.round(property.priceCents / 100)),
+    areaM2: text(property.areaM2),
+    bedrooms: text(property.bedrooms),
+    bathrooms: text(property.bathrooms),
+    floor: text(property.floor),
+    address: property.address,
+    neighborhood: text(property.neighborhood),
+    city: property.city,
+    province: property.province,
+    postalCode: text(property.postalCode),
+    description: property.description,
+    hasElevator: property.hasElevator,
+    hasParking: property.hasParking,
+    isFurnished: property.isFurnished,
+  };
+}
 
 /** The most the price field accepts, in whole euros (`priceCents` is a Postgres `integer`). */
 export const MAX_PRICE_EUROS = Math.floor(DB_INT_MAX / 100);
