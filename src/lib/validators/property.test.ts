@@ -5,6 +5,7 @@ import {
   DB_INT_MAX,
   propertyFiltersSchema,
   savedSearchFiltersSchema,
+  updatePropertySchema,
 } from "./property";
 import { validListing } from "./property.fixtures";
 
@@ -230,5 +231,36 @@ describe("createPropertySchema", () => {
       publishedAt: new Date(),
     });
     expect(parsed).toEqual(validListing);
+  });
+});
+
+describe("updatePropertySchema", () => {
+  it("is the publish schema plus the id, stripping fields the client must not set", () => {
+    const parsed = updatePropertySchema.parse({
+      id: " prop_1 ",
+      ...validListing,
+      ownerId: "someone_else",
+      status: "PUBLISHED",
+      deletedAt: null,
+    });
+    expect(parsed).toEqual({ id: "prop_1", ...validListing });
+  });
+
+  it("requires the id and applies the publish rules", () => {
+    expect(updatePropertySchema.safeParse(validListing).success).toBe(false);
+    expect(
+      updatePropertySchema.safeParse({
+        id: "prop_1",
+        ...validListing,
+        title: "Pis",
+      }).success,
+    ).toBe(false);
+    expect(
+      updatePropertySchema.safeParse({
+        id: "prop_1",
+        ...validListing,
+        postalCode: "99999",
+      }).success,
+    ).toBe(false);
   });
 });
