@@ -6,6 +6,7 @@ import { ZodError } from "zod";
 
 import { validListing } from "~/lib/validators/property.fixtures";
 import { createCaller } from "~/server/api/root";
+import { myListingSelect } from "~/server/services/my-listings";
 import { propertyDetailSelect } from "~/server/services/property-detail";
 
 /**
@@ -334,16 +335,236 @@ describe("protectedProcedure", () => {
 });
 
 describe("property.mine", () => {
-  it("excludes soft-deleted listings", async () => {
+  it("lists only the user's listings in any status, excluding soft-deleted ones, last edited first", async () => {
     fakeDb.property.findMany.mockResolvedValue([]);
 
     await makeCaller(ownerSession).property.mine();
 
-    expect(fakeDb.property.findMany).toHaveBeenCalledWith(
+    expect(fakeDb.property.findMany).toHaveBeenCalledWith({
+      where: { ownerId: "owner_1", deletedAt: null },
+      select: myListingSelect,
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+    });
+  });
+
+  it("returns cards with status, dates and the cover, without internal columns", async () => {
+    const updatedAt = new Date("2026-11-30T10:00:00Z");
+    fakeDb.property.findMany.mockResolvedValue([
+      {
+        id: "prop_1",
+        title: "Pis",
+        status: "DRAFT",
+        createdAt: updatedAt,
+        updatedAt,
+        publishedAt: null,
+        images: [
+          {
+            url: "https://cdn/a.jpg",
+            thumbnailUrl: null,
+            alt: null,
+            width: 1,
+            height: 1,
+          },
+        ],
+      },
+      { id: "prop_2", title: "Casa", status: "CLOSED", images: [] },
+    ]);
+
+    const [draft, closed] = await makeCaller(ownerSession).property.mine();
+
+    expect(draft).toMatchObject({
+      id: "prop_1",
+      status: "DRAFT",
+      updatedAt,
+      publishedAt: null,
+      cover: { thumbnailUrl: null },
+    });
+    expect(draft).not.toHaveProperty("images");
+    expect(closed).toMatchObject({ status: "CLOSED", cover: null });
+    // The select is what keeps internal columns out of the response.
+    expect(myListingSelect).not.toHaveProperty("ownerId");
+    expect(myListingSelect).not.toHaveProperty("deletedAt");
+    expect(myListingSelect).not.toHaveProperty("address");
+  });
+});
+
+describe("property.update", () => {
+  const edit = { id: "prop_1", ...validListing };
+  // Optional fields the form left empty: cleared, not kept (`undefined` would keep them).
+  const cleared = {
+    bedrooms: null,
+    bathrooms: null,
+    areaM2: null,
+    floor: null,
+    neighborhood: null,
+    postalCode: null,
+    hasElevator: false,
+    hasParking: false,
+    isFurnished: false,
+  };
+
+  it("returns UNAUTHORIZED without a session and never writes", async () => {
+    await expect(makeCaller(null).property.update(edit)).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    expect(fakeDb.property.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("replaces the listing atomically, scoped to its owner, and returns it", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 1 });
+    fakeDb.property.findUniqueOrThrow.mockResolvedValue(baseProperty);
+
+    await expect(
+      makeCaller(ownerSession).property.update(edit),
+    ).resolves.toEqual(baseProperty);
+
+    expect(fakeDb.property.updateMany).toHaveBeenCalledWith({
+      where: { id: "prop_1", ownerId: "owner_1", deletedAt: null },
+      data: {
+        ...validListing,
+        ...cleared,
+        citySearch: "barcelona",
+        neighborhoodSearch: null,
+      },
+    });
+  });
+
+  it("saves the optional fields and recomputes the search keys (US-10)", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 1 });
+    fakeDb.property.findUniqueOrThrow.mockResolvedValue(baseProperty);
+
+    await makeCaller(ownerSession).property.update({
+      ...edit,
+      city: "L’Hospitalet de Llobregat",
+      neighborhood: "Santa Eulàlia",
+      bedrooms: 2,
+      floor: "",
+      hasParking: true,
+    });
+
+    expect(fakeDb.property.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { ownerId: "owner_1", deletedAt: null },
+        data: expect.objectContaining({
+          bedrooms: 2,
+          floor: null,
+          hasParking: true,
+          hasElevator: false,
+          citySearch: "l'hospitalet de llobregat",
+          neighborhoodSearch: "santa eulalia",
+        }) as unknown,
       }),
     );
+  });
+
+  it("never writes the owner, status or dates sent in the body", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 1 });
+    fakeDb.property.findUniqueOrThrow.mockResolvedValue(baseProperty);
+
+    // Not allowed by the input type; a hand-crafted request could still send them.
+    const input = {
+      ...edit,
+      ownerId: "owner_1",
+      status: "PUBLISHED",
+      publishedAt: new Date(),
+      deletedAt: null,
+    } as typeof edit;
+    await makeCaller(ownerSession).property.update(input);
+
+    const [[{ data }]] = fakeDb.property.updateMany.mock.calls as [
+      [{ data: Record<string, unknown> }],
+    ];
+    for (const key of ["ownerId", "status", "publishedAt", "deletedAt", "id"]) {
+      expect(data).not.toHaveProperty(key);
+    }
+  });
+
+  it("validates like create: BAD_REQUEST and no write for an invalid listing", async () => {
+    await expect(
+      makeCaller(ownerSession).property.update({ ...edit, priceCents: 0 }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      makeCaller(ownerSession).property.update({ ...edit, id: "" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fakeDb.property.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("returns NOT_FOUND for a missing or soft-deleted listing", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 0 });
+    fakeDb.property.findUnique.mockResolvedValueOnce(null);
+    fakeDb.property.findUnique.mockResolvedValueOnce({
+      ownerId: "owner_1",
+      deletedAt: new Date(),
+    });
+
+    for (let i = 0; i < 2; i++) {
+      await expect(
+        makeCaller(ownerSession).property.update(edit),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+    expect(fakeDb.property.findUniqueOrThrow).not.toHaveBeenCalled();
+  });
+
+  it("returns FORBIDDEN when the listing belongs to someone else", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 0 });
+    fakeDb.property.findUnique.mockResolvedValue({
+      ownerId: "owner_1",
+      deletedAt: null,
+    });
+
+    await expect(
+      makeCaller(otherSession).property.update(edit),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(fakeDb.property.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "prop_1", ownerId: "user_2", deletedAt: null },
+      }),
+    );
+  });
+});
+
+describe("property.delete", () => {
+  it("returns UNAUTHORIZED without a session and never writes", async () => {
+    await expect(
+      makeCaller(null).property.delete({ id: "prop_1" }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(fakeDb.property.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("soft-deletes atomically, scoped to its owner, and never removes the row", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 1 });
+
+    await expect(
+      makeCaller(ownerSession).property.delete({ id: "prop_1" }),
+    ).resolves.toEqual({ id: "prop_1" });
+
+    expect(fakeDb.property.updateMany).toHaveBeenCalledWith({
+      where: { id: "prop_1", ownerId: "owner_1", deletedAt: null },
+      data: { deletedAt: expect.any(Date) as Date },
+    });
+  });
+
+  it("returns NOT_FOUND when it is already deleted", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 0 });
+    fakeDb.property.findUnique.mockResolvedValue({
+      ownerId: "owner_1",
+      deletedAt: new Date(),
+    });
+
+    await expect(
+      makeCaller(ownerSession).property.delete({ id: "prop_1" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("returns FORBIDDEN when the listing belongs to someone else", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 0 });
+    fakeDb.property.findUnique.mockResolvedValue({
+      ownerId: "owner_1",
+      deletedAt: null,
+    });
+
+    await expect(
+      makeCaller(otherSession).property.delete({ id: "prop_1" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });
 

@@ -128,8 +128,18 @@ export const createPropertySchema = z.object({
   isFurnished: z.boolean().optional(),
 });
 
+/**
+ * Edit a listing (US-19). The same fields and rules as publishing (US-17) plus the `id`, and it
+ * replaces the whole listing, as the edit form sends every field: an optional field left out is
+ * cleared (`null`, or `false` for the checkboxes), not kept. Status, owner and dates can't be
+ * changed here.
+ */
+export const updatePropertySchema =
+  propertyIdSchema.merge(createPropertySchema);
+
 export type PropertyIdInput = z.infer<typeof propertyIdSchema>;
 export type PropertyFilters = z.infer<typeof propertyFiltersSchema>;
 export type SavedSearchFilters = z.infer<typeof savedSearchFiltersSchema>;
 /** What the form sends (before the transforms), e.g. for react-hook-form with `zodResolver`. */
 export type CreatePropertyInput = z.input<typeof createPropertySchema>;
+export type UpdatePropertyInput = z.input<typeof updatePropertySchema>;
