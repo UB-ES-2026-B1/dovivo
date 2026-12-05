@@ -223,3 +223,17 @@ export const messageRateLimiter = createRateLimiter({
   limit: MESSAGES_PER_USER_LIMIT,
   windowMs: MESSAGES_WINDOW_MS,
 });
+
+/** Recovery requests count even when the account doesn't exist or email delivery fails. */
+export const FORGOT_PASSWORD_PER_IP_LIMIT = 15;
+export const FORGOT_PASSWORD_PER_EMAIL_LIMIT = 3;
+export const forgotPasswordLimiters = {
+  perIp: createRateLimiter({
+    limit: FORGOT_PASSWORD_PER_IP_LIMIT,
+    windowMs: FIFTEEN_MINUTES_MS,
+  }),
+  perEmail: createRateLimiter({
+    limit: FORGOT_PASSWORD_PER_EMAIL_LIMIT,
+    windowMs: FIFTEEN_MINUTES_MS,
+  }),
+};
