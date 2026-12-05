@@ -1,6 +1,10 @@
 import { type Prisma } from "@prisma/client";
+import { TRPCError } from "@trpc/server";
 
-import { type PropertyFilters } from "~/lib/validators/property";
+import {
+  type PropertyFilters,
+  type PropertySort,
+} from "~/lib/validators/property";
 import { type AppPrismaClient } from "~/server/db-omit";
 import {
   type PropertyCard,
@@ -40,7 +44,10 @@ export function propertyListWhere({
   city,
   neighborhood,
   ...filters
-}: Omit<PropertyFilters, "limit" | "cursor">): Prisma.PropertyWhereInput {
+}: Omit<
+  PropertyFilters,
+  "limit" | "cursor" | "sort"
+>): Prisma.PropertyWhereInput {
   return {
     status: "PUBLISHED",
     deletedAt: null,
@@ -64,31 +71,45 @@ export function propertyListWhere({
   };
 }
 
-/** Newest first. `id` breaks ties so cursor pagination never repeats or skips a listing. */
-export const propertyListOrderBy = [
-  { publishedAt: "desc" },
-  { id: "desc" },
-] satisfies Prisma.PropertyOrderByWithRelationInput[];
+/** `id` makes each order unique, even among listings without an area. */
+export const propertyListOrderBy = {
+  NEWEST: [{ publishedAt: "desc" }, { id: "desc" }],
+  PRICE_ASC: [{ priceCents: "asc" }, { id: "asc" }],
+  PRICE_DESC: [{ priceCents: "desc" }, { id: "desc" }],
+  AREA_DESC: [{ areaM2: { sort: "desc", nulls: "last" } }, { id: "desc" }],
+} satisfies Record<PropertySort, Prisma.PropertyOrderByWithRelationInput[]>;
+
+const invalidCursor = () =>
+  new TRPCError({
+    code: "BAD_REQUEST",
+    message: "Invalid listing cursor. Restart from the first page.",
+  });
 
 export async function listPropertyCards(
   db: PropertyListDb,
-  { limit, cursor, ...filters }: PropertyFilters,
+  { limit, cursor, sort, ...filters }: PropertyFilters,
 ): Promise<PropertyListPage> {
+  const prefix = `${sort}:`;
+  if (cursor !== undefined && !cursor.startsWith(prefix)) throw invalidCursor();
+  const cursorId = cursor?.slice(prefix.length);
   const where = propertyListWhere(filters);
   const [rows, total] = await Promise.all([
     db.property.findMany({
       where,
       select: propertyCardSelect,
-      orderBy: propertyListOrderBy,
+      orderBy: propertyListOrderBy[sort],
       // One extra row: if it comes back, it is the first listing of the next page (the cursor is
       // inclusive).
       take: limit + 1,
-      cursor: cursor ? { id: cursor } : undefined,
+      cursor: cursorId ? { id: cursorId } : undefined,
     }),
     // Same `where`, no cursor: the total of the whole search. "Load more" pages skip it.
     cursor ? undefined : db.property.count({ where }),
   ]);
 
-  const nextCursor = rows.length > limit ? rows.pop()?.id : undefined;
+  // An inclusive cursor must still be the first visible match on its page.
+  if (cursorId !== undefined && rows[0]?.id !== cursorId) throw invalidCursor();
+  const extra = rows.length > limit ? rows.pop() : undefined;
+  const nextCursor = extra ? `${prefix}${extra.id}` : undefined;
   return { items: rows.map(toPropertyCard), nextCursor, total };
 }

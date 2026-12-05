@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { propertyFiltersSchema } from "~/lib/validators/property";
+import {
+  propertyFiltersSchema,
+  propertySortSchema,
+} from "~/lib/validators/property";
 
 import { type PropertyCardRow } from "./property-card";
 import { listPropertyCards, type PropertyListDb } from "./property-list";
@@ -128,39 +131,43 @@ describe("listPropertyCards", () => {
     expect(args.where.areaM2).toBeUndefined();
   });
 
-  it("combines every filter in the same query (US-10)", async () => {
-    await list({
-      listingType: "RENT",
-      propertyType: "APARTMENT",
-      minPriceCents: 80_000,
-      maxPriceCents: 150_000,
-      minBedrooms: 2,
-      minBathrooms: 1,
-      minAreaM2: 50,
-      maxAreaM2: 90,
-      hasParking: true,
-      city: "Barcelona",
-      neighborhood: "Gràcia",
-    });
+  it.each(propertySortSchema.options)(
+    "combines every filter and counts the same matches with %s",
+    async (sort) => {
+      await list({
+        sort,
+        listingType: "RENT",
+        propertyType: "APARTMENT",
+        minPriceCents: 80_000,
+        maxPriceCents: 150_000,
+        minBedrooms: 2,
+        minBathrooms: 1,
+        minAreaM2: 50,
+        maxAreaM2: 90,
+        hasParking: true,
+        city: "Barcelona",
+        neighborhood: "Gràcia",
+      });
 
-    expect(fakeDb.property.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          status: "PUBLISHED",
-          deletedAt: null,
-          listingType: "RENT",
-          propertyType: "APARTMENT",
-          citySearch: "barcelona",
-          neighborhoodSearch: "gracia",
-          bedrooms: { gte: 2 },
-          bathrooms: { gte: 1 },
-          priceCents: { gte: 80_000, lte: 150_000 },
-          areaM2: { gte: 50, lte: 90 },
-          hasParking: true,
-        },
-      }),
-    );
-  });
+      const where = {
+        status: "PUBLISHED",
+        deletedAt: null,
+        listingType: "RENT",
+        propertyType: "APARTMENT",
+        citySearch: "barcelona",
+        neighborhoodSearch: "gracia",
+        bedrooms: { gte: 2 },
+        bathrooms: { gte: 1 },
+        priceCents: { gte: 80_000, lte: 150_000 },
+        areaM2: { gte: 50, lte: 90 },
+        hasParking: true,
+      };
+      expect(fakeDb.property.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where }),
+      );
+      expect(fakeDb.property.count).toHaveBeenCalledWith({ where });
+    },
+  );
 
   it("counts the whole search with the same filters on the first page (US-10)", async () => {
     fakeDb.property.findMany.mockResolvedValue(["p2", "p1"].map(makeRow));
@@ -181,7 +188,11 @@ describe("listPropertyCards", () => {
   it("does not count again on the following pages", async () => {
     fakeDb.property.findMany.mockResolvedValue(["p2", "p1"].map(makeRow));
 
-    const page = await list({ listingType: "RENT", limit: 1, cursor: "p2" });
+    const page = await list({
+      listingType: "RENT",
+      limit: 1,
+      cursor: "NEWEST:p2",
+    });
 
     expect(fakeDb.property.count).not.toHaveBeenCalled();
     expect(page.total).toBeUndefined();
@@ -274,13 +285,13 @@ describe("listPropertyCards", () => {
       expect.objectContaining({ take: 3, cursor: undefined }),
     );
     expect(page.items.map((item) => item.id)).toEqual(["p3", "p2"]);
-    expect(page.nextCursor).toBe("p1");
+    expect(page.nextCursor).toBe("NEWEST:p1");
   });
 
   it("has no next cursor on the last page", async () => {
     fakeDb.property.findMany.mockResolvedValue(["p1"].map(makeRow));
 
-    const page = await list({ limit: 2, cursor: "p1" });
+    const page = await list({ limit: 2, cursor: "NEWEST:p1" });
 
     expect(fakeDb.property.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ take: 3, cursor: { id: "p1" } }),
@@ -288,6 +299,102 @@ describe("listPropertyCards", () => {
     expect(page.items).toHaveLength(1);
     expect(page.nextCursor).toBeUndefined();
   });
+
+  it.each([{ rows: [] }, { rows: [makeRow("different")] }])(
+    "rejects a stale cursor when the anchor is no longer visible (case %#)",
+    async ({ rows }) => {
+      fakeDb.property.findMany.mockResolvedValue(rows);
+      await expect(
+        list({ cursor: "AREA_DESC:gone", sort: "AREA_DESC" }),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+    },
+  );
+
+  it.each([
+    { sort: "NEWEST", field: "publishedAt", direction: "desc", ids: "dbeca" },
+    { sort: "PRICE_ASC", field: "priceCents", direction: "asc", ids: "abecd" },
+    {
+      sort: "PRICE_DESC",
+      field: "priceCents",
+      direction: "desc",
+      ids: "dceba",
+    },
+    { sort: "AREA_DESC", field: "areaM2", direction: "desc", ids: "cbaed" },
+  ] as const)(
+    "walks tied rows exactly once with $sort",
+    async ({ sort, field, direction, ids }) => {
+      const hour = Date.UTC(2026, 9, 1, 12);
+      const rows = [
+        { ...makeRow("a"), publishedAt: hour, priceCents: 90_000, areaM2: 80 },
+        {
+          ...makeRow("b"),
+          publishedAt: hour + 3_600_000,
+          priceCents: 90_000,
+          areaM2: 80,
+        },
+        { ...makeRow("c"), publishedAt: hour, priceCents: 120_000, areaM2: 80 },
+        {
+          ...makeRow("d"),
+          publishedAt: hour + 3_600_000,
+          priceCents: 120_000,
+          areaM2: null,
+        },
+        {
+          ...makeRow("e"),
+          publishedAt: hour,
+          priceCents: 90_000,
+          areaM2: null,
+        },
+      ];
+      const ordered = rows.sort((a, b) => {
+        const x = a[field],
+          y = b[field];
+        if (x === null && y !== null) return 1;
+        if (y === null && x !== null) return -1;
+        const cmp = (x ?? 0) - (y ?? 0) || a.id.localeCompare(b.id);
+        return direction === "asc" ? cmp : -cmp;
+      });
+      const expectedOrder = [
+        {
+          [field]:
+            field === "areaM2" ? { sort: direction, nulls: "last" } : direction,
+        },
+        { id: direction },
+      ];
+      fakeDb.property.findMany.mockImplementation(
+        ({
+          cursor,
+          orderBy,
+          take,
+        }: {
+          cursor?: { id: string };
+          orderBy: unknown;
+          take: number;
+        }) => {
+          expect(orderBy).toEqual(expectedOrder);
+          const start = cursor
+            ? ordered.findIndex((row) => row.id === cursor.id)
+            : 0;
+          expect(start).toBeGreaterThanOrEqual(0);
+          return ordered.slice(start, start + take);
+        },
+      );
+      fakeDb.property.count.mockResolvedValue(rows.length);
+
+      // One listing per page puts a boundary inside every tie, including two null areas.
+      let cursor: string | undefined;
+      for (const [index, id] of [...ids].entries()) {
+        const page = await list({ sort, limit: 1, cursor });
+        expect(page.items.map((row) => row.id)).toEqual([id]);
+        expect(page.total).toBe(index === 0 ? rows.length : undefined);
+        cursor = page.nextCursor;
+        expect(cursor !== undefined).toBe(index < ids.length - 1);
+      }
+      expect(fakeDb.property.count).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("maps each row to a card with its cover", async () => {
     const cover = {

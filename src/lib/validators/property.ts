@@ -9,6 +9,14 @@ import { normalizeSearchText } from "~/lib/search-text";
  * Keep the enum values aligned with `prisma/schema.prisma`.
  */
 export const listingTypeSchema = z.enum(["SALE", "RENT"]);
+export const propertySortSchema = z.enum([
+  "NEWEST",
+  "PRICE_ASC",
+  "PRICE_DESC",
+  "AREA_DESC",
+]);
+export type PropertySort = z.infer<typeof propertySortSchema>;
+
 export const propertyTypeSchema = z.enum([
   "APARTMENT",
   "HOUSE",
@@ -55,12 +63,17 @@ export const propertyFiltersSchema = z.object({
   maxAreaM2: dbIntSchema.nonnegative().optional(),
   // Only `true` filters (with parking); `false` means "don't care", as an unticked checkbox.
   hasParking: z.boolean().optional(),
+  sort: propertySortSchema.default("NEWEST"),
   limit: z.number().int().min(1).max(50).default(20),
-  cursor: z.string().optional(),
+  cursor: z
+    .string()
+    .regex(/^[A-Z_]{1,10}:[A-Za-z0-9_-]{1,50}$/)
+    .optional(),
 });
 
-/** Filters stored in SavedSearch.filters: the search filters without pagination state. */
+/** Saved searches describe which listings match, independent of how they are displayed. */
 export const savedSearchFiltersSchema = propertyFiltersSchema.omit({
+  sort: true,
   limit: true,
   cursor: true,
 });

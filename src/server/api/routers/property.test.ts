@@ -569,6 +569,27 @@ describe("property.delete", () => {
 });
 
 describe("property.list", () => {
+  it("returns BAD_REQUEST for an unknown sort without querying", async () => {
+    await expect(
+      // @ts-expect-error Exercise an invalid input sent over the wire.
+      makeCaller(null).property.list({ sort: "OLDEST" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fakeDb.property.findMany).not.toHaveBeenCalled();
+  });
+
+  it.each(["", "legacy_id", "NEWEST:", "NEWEST:p:1", "PRICE_ASC:p1"])(
+    "returns BAD_REQUEST for a malformed or mismatched cursor (%j) without querying",
+    async (cursor) => {
+      await expect(
+        makeCaller(null).property.list({ cursor }),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+      expect(fakeDb.property.findMany).not.toHaveBeenCalled();
+      expect(fakeDb.property.count).not.toHaveBeenCalled();
+    },
+  );
+
   it("is public and returns cards with a cover instead of the image list", async () => {
     fakeDb.property.findMany.mockResolvedValue([
       {

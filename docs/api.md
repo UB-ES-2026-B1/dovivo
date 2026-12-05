@@ -33,7 +33,7 @@ from the PO backlog's REST codes, and the auth flows. Background: [ADR 0001](./a
   `areaM2`, `bedrooms`, `neighborhood`, `city`, `province` and `cover` (`{ url, thumbnailUrl,
 alt, width, height }`, or `null` if the listing has no photos). The cover is the photo marked
   `isCover`, or the lowest `position` if none is marked. Only `PUBLISHED`, not deleted listings,
-  newest first. Next page: pass `nextCursor` back as `cursor` (`undefined` on the last page).
+  newest first by default. Next page: pass `nextCursor` back as `cursor` (`undefined` on the last page).
   The `minPriceCents`, `maxPriceCents`, `minBedrooms`, `minBathrooms`, `minAreaM2` and
   `maxAreaM2` filters must be whole numbers from 0 to `DB_INT_MAX` (2,147,483,647); anything
   bigger gives `BAD_REQUEST`.
@@ -266,6 +266,25 @@ as the server.
   per user.
 - The advertiser gets an email with the message and a link to the listing. If the email fails,
   the message is still saved and the call succeeds: there's no "email failed" error to show.
+
+## Sort and load more (US-11)
+
+`property.list` accepts an optional `sort` alongside any US-10 filters. Import
+`propertySortSchema` (allowed values: `.options`) and `type PropertySort` from `~/lib/validators/property`.
+
+| `sort`       | Order                                                      |
+| ------------ | ---------------------------------------------------------- |
+| `NEWEST`     | Publication date, newest first (default)                   |
+| `PRICE_ASC`  | Price in cents, lowest first                               |
+| `PRICE_DESC` | Price in cents, highest first                              |
+| `AREA_DESC`  | Area in m², largest first; listings without area come last |
+
+Ties are broken by listing ID. `total` counts the same matches in every order and is returned
+only on the first page. For “load more”, pass the opaque `nextCursor` back unchanged with the
+same sort and filters. When the sort or filters change, start without a cursor and replace the
+old pages. A malformed cursor, a cursor from another sort, or one whose listing is no longer
+in the search returns `BAD_REQUEST`: discard it and request the first page. An unknown `sort`
+also returns `BAD_REQUEST`.
 
 ## Open points
 
