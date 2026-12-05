@@ -17,15 +17,16 @@ describe("sendContactSchema", () => {
     expect(sendContactSchema.parse(padded)).toEqual(atLimits);
   });
 
-  it.each(Object.keys(atLimits) as (keyof typeof atLimits)[])(
-    "rejects an oversized %s",
-    (field) => {
-      expect(
-        sendContactSchema.safeParse({
-          ...atLimits,
-          [field]: "a" + atLimits[field],
-        }).success,
-      ).toBe(false);
-    },
-  );
+  it.each([
+    ["name", "Your name must be 100 characters or fewer."],
+    ["email", "Your email address must be 254 characters or fewer."],
+    ["subject", "The subject must be 150 characters or fewer."],
+    ["message", "Your message must be 5000 characters or fewer."],
+  ] as const)("rejects an oversized %s", (field, message) => {
+    const result = sendContactSchema.safeParse({
+      ...atLimits,
+      [field]: "a" + atLimits[field],
+    });
+    expect(result.error?.flatten().fieldErrors[field]).toContain(message);
+  });
 });

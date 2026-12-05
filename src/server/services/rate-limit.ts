@@ -224,7 +224,7 @@ export const messageRateLimiter = createRateLimiter({
   windowMs: MESSAGES_WINDOW_MS,
 });
 
-/** Contact form submissions per trusted IP; unknown IPs do not share a bucket. */
+/** Contact form submissions per trusted IP, or per signed-in user if the IP is unknown. */
 export const CONTACT_PER_IP_LIMIT = 5;
 export const CONTACT_WINDOW_MS = FIFTEEN_MINUTES_MS;
 

@@ -276,11 +276,13 @@ Reuse `sendContactSchema` and `SendContactInput` from `~/lib/validators/contact`
 - All four fields are trimmed and required. Limits: name 100 characters, valid email 254,
   subject 150 and message 5000. For `BAD_REQUEST`, show `error.data?.zodError?.fieldErrors`
   next to the corresponding fields.
-- Success returns `{ id }`: the message is saved as `OPEN`. Show confirmation even if the
-  optional email notification to the team could not be delivered.
-- Five valid submissions per trusted IP per 15 minutes; on `TOO_MANY_REQUESTS`, ask the user
-  to try again later. This limit is per server instance and skipped when the IP is unknown
-  (see `TRUSTED_PROXY_COUNT`).
+- Success returns `{ id }`: the message is saved as `OPEN`. If the session's account was
+  deleted, it is saved as a visitor message. Show confirmation immediately: the optional
+  email notification runs after the response.
+- Five submissions per trusted IP per 15 minutes, per server instance; failed saves do not
+  consume quota. On `TOO_MANY_REQUESTS`, ask the user to try again later. When the IP is
+  unknown (see `TRUSTED_PROXY_COUNT`), the same limit applies per signed-in user;
+  visitors without a trusted IP skip the limit.
 
 ## Open points
 
