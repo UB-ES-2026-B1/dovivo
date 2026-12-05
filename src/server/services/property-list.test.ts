@@ -13,7 +13,9 @@ import { listPropertyCards, type PropertyListDb } from "./property-list";
  * query arguments the service builds and on how it pages the rows returned.
  */
 
-const fakeDb = { property: { findMany: vi.fn(), count: vi.fn() } };
+const fakeDb = {
+  property: { findMany: vi.fn(), findUnique: vi.fn(), count: vi.fn() },
+};
 // Cast through `unknown` because Prisma's delegate methods are heavily generic.
 const db = fakeDb as unknown as PropertyListDb;
 
@@ -21,8 +23,11 @@ const db = fakeDb as unknown as PropertyListDb;
 const list = (input: Record<string, unknown> = {}) =>
   listPropertyCards(db, propertyFiltersSchema.parse(input));
 
-const makeRow = (id: string): PropertyCardRow => ({
+const makeRow = (
+  id: string,
+): PropertyCardRow & { publishedAt: Date | null } => ({
   id,
+  publishedAt: new Date("2026-10-01T12:00:00.000Z"),
   title: `Listing ${id}`,
   listingType: "SALE",
   propertyType: "APARTMENT",
@@ -35,6 +40,38 @@ const makeRow = (id: string): PropertyCardRow => ({
   province: "Girona",
   images: [],
 });
+
+// Evaluate the small subset of Prisma predicates used by the keyset boundary on our fixture rows.
+type Key = string | number | Date;
+type Comparison = { lt?: Key; lte?: Key; gt?: Key; gte?: Key; not?: null };
+type Clause = Partial<
+  Record<
+    "publishedAt" | "priceCents" | "areaM2" | "id",
+    Key | null | Comparison
+  >
+>;
+type Boundary = Clause | { OR: Clause[] };
+function matchesBoundary(
+  row: ReturnType<typeof makeRow>,
+  boundary: Boundary,
+): boolean {
+  if ("OR" in boundary)
+    return boundary.OR.some((clause) => matchesBoundary(row, clause));
+  return (Object.keys(boundary) as (keyof Clause)[]).every((field) => {
+    const actual = row[field],
+      test = boundary[field];
+    if (test === null || typeof test !== "object" || test instanceof Date) {
+      return actual?.valueOf() === test?.valueOf();
+    }
+    if (actual === null) return false;
+    return (
+      (test.gt === undefined || actual > test.gt) &&
+      (test.gte === undefined || actual >= test.gte) &&
+      (test.lt === undefined || actual < test.lt) &&
+      (test.lte === undefined || actual <= test.lte)
+    );
+  });
+}
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -191,7 +228,7 @@ describe("listPropertyCards", () => {
     const page = await list({
       listingType: "RENT",
       limit: 1,
-      cursor: "NEWEST:p2",
+      cursor: "NEWEST:p2:2026-10-01T12:00:00.000Z",
     });
 
     expect(fakeDb.property.count).not.toHaveBeenCalled();
@@ -243,13 +280,14 @@ describe("listPropertyCards", () => {
     expect(args.where).not.toHaveProperty("city");
   });
 
-  it("selects only the card fields and the cover photo", async () => {
+  it("selects only the card fields, cover photo and cursor key", async () => {
     await list();
 
     expect(fakeDb.property.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         select: {
           id: true,
+          publishedAt: true,
           title: true,
           listingType: true,
           propertyType: true,
@@ -282,35 +320,99 @@ describe("listPropertyCards", () => {
     const page = await list({ limit: 2 });
 
     expect(fakeDb.property.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ take: 3, cursor: undefined }),
+      expect.objectContaining({ take: 3 }),
     );
     expect(page.items.map((item) => item.id)).toEqual(["p3", "p2"]);
-    expect(page.nextCursor).toBe("NEWEST:p1");
+    expect(page.nextCursor).toBe("NEWEST:p1:2026-10-01T12:00:00.000Z");
   });
 
   it("has no next cursor on the last page", async () => {
     fakeDb.property.findMany.mockResolvedValue(["p1"].map(makeRow));
 
-    const page = await list({ limit: 2, cursor: "NEWEST:p1" });
-
-    expect(fakeDb.property.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ take: 3, cursor: { id: "p1" } }),
-    );
+    const page = await list({
+      limit: 2,
+      cursor: "NEWEST:p1:2026-10-01T12:00:00.000Z",
+    });
     expect(page.items).toHaveLength(1);
     expect(page.nextCursor).toBeUndefined();
   });
 
-  it.each([{ rows: [] }, { rows: [makeRow("different")] }])(
-    "rejects a stale cursor when the anchor is no longer visible (case %#)",
-    async ({ rows }) => {
-      fakeDb.property.findMany.mockResolvedValue(rows);
-      await expect(
-        list({ cursor: "AREA_DESC:gone", sort: "AREA_DESC" }),
-      ).rejects.toMatchObject({
-        code: "BAD_REQUEST",
-      });
-    },
-  );
+  it("continues after the cursor listing is reserved between pages", async () => {
+    fakeDb.property.findMany.mockResolvedValueOnce(["p4", "p3"].map(makeRow));
+    const first = await list({ limit: 1 });
+    // p3 is now RESERVED; p2 and p1 are the remaining PUBLISHED matches.
+    fakeDb.property.findMany.mockResolvedValueOnce(["p2", "p1"].map(makeRow));
+    const next = await list({ limit: 1, cursor: first.nextCursor });
+    expect(next.items.map((row) => row.id)).toEqual(["p2"]);
+    expect(next.nextCursor).toBe("NEWEST:p1:2026-10-01T12:00:00.000Z");
+    expect(fakeDb.property.findUnique).not.toHaveBeenCalled();
+    const date = makeRow("p3").publishedAt;
+    expect(fakeDb.property.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: {
+          AND: [
+            expect.objectContaining({
+              status: "PUBLISHED",
+              deletedAt: null,
+            }) as unknown,
+            {
+              OR: [
+                { publishedAt: { lt: date } },
+                { publishedAt: date, id: { lte: "p3" } },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+  });
+
+  it("resumes a legacy cuid inclusively under NEWEST", async () => {
+    const id = "cm12345678901234567890123";
+    const row = makeRow(id);
+    fakeDb.property.findUnique.mockResolvedValue({
+      publishedAt: row.publishedAt,
+    });
+    fakeDb.property.findMany.mockResolvedValue([row, makeRow("next")]);
+    const page = await list({ cursor: id, limit: 1 });
+    expect(fakeDb.property.findUnique).toHaveBeenCalledWith({
+      where: { id },
+      select: { publishedAt: true },
+    });
+    expect(fakeDb.property.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          AND: [
+            expect.anything() as unknown,
+            {
+              OR: [
+                { publishedAt: { lt: row.publishedAt } },
+                { publishedAt: row.publishedAt, id: { lte: id } },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    expect(page.items.map((item) => item.id)).toEqual([id]);
+    expect(page.nextCursor).toBe("NEWEST:next:2026-10-01T12:00:00.000Z");
+    expect(page.total).toBeUndefined();
+  });
+
+  it("ends a legacy walk if its cuid no longer exists", async () => {
+    fakeDb.property.findUnique.mockResolvedValue(null);
+    const page = await list({ cursor: "cm12345678901234567890123" });
+    expect(page).toEqual({
+      items: [],
+      nextCursor: undefined,
+      total: undefined,
+    });
+    expect(fakeDb.property.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { AND: [expect.anything() as unknown, { id: { in: [] } }] },
+      }),
+    );
+  });
 
   it.each([
     { sort: "NEWEST", field: "publishedAt", direction: "desc", ids: "dbeca" },
@@ -325,19 +427,20 @@ describe("listPropertyCards", () => {
   ] as const)(
     "walks tied rows exactly once with $sort",
     async ({ sort, field, direction, ids }) => {
-      const hour = Date.UTC(2026, 9, 1, 12);
+      const hour = new Date(Date.UTC(2026, 9, 1, 12));
+      const later = new Date(hour.valueOf() + 3_600_000);
       const rows = [
         { ...makeRow("a"), publishedAt: hour, priceCents: 90_000, areaM2: 80 },
         {
           ...makeRow("b"),
-          publishedAt: hour + 3_600_000,
+          publishedAt: later,
           priceCents: 90_000,
           areaM2: 80,
         },
         { ...makeRow("c"), publishedAt: hour, priceCents: 120_000, areaM2: 80 },
         {
           ...makeRow("d"),
-          publishedAt: hour + 3_600_000,
+          publishedAt: null,
           priceCents: 120_000,
           areaM2: null,
         },
@@ -351,9 +454,9 @@ describe("listPropertyCards", () => {
       const ordered = rows.sort((a, b) => {
         const x = a[field],
           y = b[field];
-        if (x === null && y !== null) return 1;
-        if (y === null && x !== null) return -1;
-        const cmp = (x ?? 0) - (y ?? 0) || a.id.localeCompare(b.id);
+        if (x === null && y !== null) return field === "publishedAt" ? -1 : 1;
+        if (y === null && x !== null) return field === "publishedAt" ? 1 : -1;
+        const cmp = Number(x) - Number(y) || a.id.localeCompare(b.id);
         return direction === "asc" ? cmp : -cmp;
       });
       const expectedOrder = [
@@ -365,20 +468,19 @@ describe("listPropertyCards", () => {
       ];
       fakeDb.property.findMany.mockImplementation(
         ({
-          cursor,
+          where,
           orderBy,
           take,
         }: {
-          cursor?: { id: string };
+          where: { AND?: [unknown, Boundary] };
           orderBy: unknown;
           take: number;
         }) => {
           expect(orderBy).toEqual(expectedOrder);
-          const start = cursor
-            ? ordered.findIndex((row) => row.id === cursor.id)
-            : 0;
-          expect(start).toBeGreaterThanOrEqual(0);
-          return ordered.slice(start, start + take);
+          const boundary = where.AND?.[1];
+          return ordered
+            .filter((row) => !boundary || matchesBoundary(row, boundary))
+            .slice(0, take);
         },
       );
       fakeDb.property.count.mockResolvedValue(rows.length);
@@ -412,5 +514,6 @@ describe("listPropertyCards", () => {
 
     expect(items[0]?.cover).toEqual(cover);
     expect(items[0]).not.toHaveProperty("images");
+    expect(items[0]).not.toHaveProperty("publishedAt");
   });
 });

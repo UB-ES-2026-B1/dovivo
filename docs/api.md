@@ -282,9 +282,11 @@ as the server.
 Ties are broken by listing ID. `total` counts the same matches in every order and is returned
 only on the first page. For “load more”, pass the opaque `nextCursor` back unchanged with the
 same sort and filters. When the sort or filters change, start without a cursor and replace the
-old pages. A malformed cursor, a cursor from another sort, or one whose listing is no longer
-in the search returns `BAD_REQUEST`: discard it and request the first page. An unknown `sort`
-also returns `BAD_REQUEST`.
+old pages. The cursor remembers the sort value and ID: if its listing disappears or stops
+matching the filters, the next page still starts at that position. This is a live list, not
+a snapshot. A malformed cursor, a cursor from another sort, or an unknown `sort` returns
+`BAD_REQUEST`. A bare cuid from before US-11 is accepted with `NEWEST` only; if that row has
+been physically deleted, the legacy cursor has no position to recover and returns an empty page.
 
 ## Open points
 
