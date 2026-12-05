@@ -37,4 +37,21 @@ describe("createSmtpEmailSender", () => {
       sender.send({ to: "a@example.com", subject: "s", text: "t", html: "h" }),
     ).rejects.toBe(error);
   });
+
+  it("passes replyTo to SMTP without replacing the configured from address", async () => {
+    const transport = { sendMail: vi.fn().mockResolvedValue({}) };
+    const sender = createSmtpEmailSender(transport, "app@example.com");
+    const message = {
+      to: "team@example.com",
+      replyTo: "visitor@example.com",
+      subject: "Help",
+      text: "Hello",
+      html: "<p>Hello</p>",
+    };
+    await sender.send(message);
+    expect(transport.sendMail).toHaveBeenCalledWith({
+      ...message,
+      from: "app@example.com",
+    });
+  });
 });

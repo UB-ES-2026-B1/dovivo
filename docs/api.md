@@ -267,6 +267,21 @@ as the server.
 - The advertiser gets an email with the message and a link to the listing. If the email fails,
   the message is still saved and the call succeeds: there's no "email failed" error to show.
 
+## Contact the Dovivo team (US-25)
+
+`api.contact.send.useMutation()` accepts `{ name, email, subject, message }` from visitors
+and signed-in users. The server links the message to the current session; do not send a `userId`.
+Reuse `sendContactSchema` and `SendContactInput` from `~/lib/validators/contact` in the form.
+
+- All four fields are trimmed and required. Limits: name 100 characters, valid email 254,
+  subject 150 and message 5000. For `BAD_REQUEST`, show `error.data?.zodError?.fieldErrors`
+  next to the corresponding fields.
+- Success returns `{ id }`: the message is saved as `OPEN`. Show confirmation even if the
+  optional email notification to the team could not be delivered.
+- Five valid submissions per trusted IP per 15 minutes; on `TOO_MANY_REQUESTS`, ask the user
+  to try again later. This limit is per server instance and skipped when the IP is unknown
+  (see `TRUSTED_PROXY_COUNT`).
+
 ## Open points
 
 Pending decisions already listed in contract §10 and in §7 "Contracte API (T-06)" are not
