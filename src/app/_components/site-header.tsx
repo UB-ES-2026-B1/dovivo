@@ -11,8 +11,12 @@ const NAV = [
   { href: "/publish", label: "Publish" },
 ];
 
-/** Only for signed-in users: a visitor has no favourites (US-14.F2). */
-const SIGNED_IN_NAV = [...NAV, { href: "/favourites", label: "Favourites" }];
+/** Only for signed-in users: a visitor has no favourites (US-14.F2) nor listings (US-19.F1). */
+const SIGNED_IN_NAV = [
+  ...NAV,
+  { href: "/my-listings", label: "My listings" },
+  { href: "/favourites", label: "Favourites" },
+];
 
 /**
  * Server action behind "Sign out" (US-03): Auth.js clears the session cookie and redirects home.
