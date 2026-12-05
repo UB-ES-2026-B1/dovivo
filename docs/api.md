@@ -273,13 +273,15 @@ Both tRPC mutations are public. Use `forgotPasswordSchema` / `resetPasswordSchem
 and their input types from `~/lib/validators/auth`.
 
 - `auth.forgotPassword({ email })` returns `{ ok: true }`. Show the same confirmation
-  for every address, including unknown and OAuth-only accounts and when delivery fails.
+  for every address, including unknown, OAuth-only and blocked accounts and when delivery fails.
   At most 3 requests per normalized email and 15 per trusted client IP are allowed per
   15 minutes per server instance (`TOO_MANY_REQUESTS`); an unknown IP skips only the IP limit.
 - The email links to `${APP_URL}/reset-password?token=...`. Only the latest link works,
   once, for 60 minutes. The form should pass the query parameter unchanged.
 - `auth.resetPassword({ token, password })` uses the sign-up password rules. On `{ ok: true }`,
-  send the user to sign in with their new password. An unknown, used or expired token returns
+  send the user to sign in with their new password. A successful reset clears the sign-in
+  limit for that email only; the IP limit still applies. An unknown, used or expired token,
+  or a link for an account that has since been blocked, returns
   `BAD_REQUEST` ("Invalid or expired reset link."): offer to request another link. For schema
   errors, show the per-field messages in `error.data?.zodError?.fieldErrors`.
 

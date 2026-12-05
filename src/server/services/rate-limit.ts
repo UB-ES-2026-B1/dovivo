@@ -17,6 +17,8 @@ export type RateLimiter = {
   check(key: string): RateLimitResult;
   /** Hands back one call counted by `check` in the current window (no-op once it has ended). */
   refund(key: string): void;
+  /** Clear just this key's counter, e.g. after the owner has recovered the account. */
+  resetKey(key: string): void;
   /** Forget all counters. Meant for tests. */
   reset(): void;
 };
@@ -72,6 +74,9 @@ export function createRateLimiter({
       if (current && current.resetAt > now() && current.count > 0) {
         current.count -= 1;
       }
+    },
+    resetKey(key) {
+      windows.delete(key);
     },
     reset() {
       windows.clear();

@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 
-import { type ResetPasswordInput } from "~/lib/validators/auth";
+import { signInSchema, type ResetPasswordInput } from "~/lib/validators/auth";
 import { type AppPrismaClient } from "~/server/db-omit";
 import { hashPassword } from "~/server/services/auth";
+import { signInLimiters } from "~/server/services/rate-limit";
 
 const TOKEN_TTL_MS = 60 * 60 * 1000;
 const digest = (token: string) =>
@@ -23,7 +24,8 @@ export async function issueResetToken(db: AppPrismaClient, email: string) {
     // Locking token rows alone would not serialize two first requests (no rows yet).
     const [user] = await tx.$queryRaw<{ id: string; email: string }[]>`
       SELECT id, email::text AS email FROM "User"
-      WHERE email = ${email}::citext AND "passwordHash" IS NOT NULL FOR UPDATE`;
+      WHERE email = ${email}::citext AND "passwordHash" IS NOT NULL
+        AND "blockedAt" IS NULL FOR UPDATE`;
     if (!user) return null;
 
     await tx.passwordResetToken.deleteMany({ where: { userId: user.id } });
@@ -52,8 +54,12 @@ export async function redeemResetToken(
   // Keep slow bcrypt outside the lock and only run it for a plausible token.
   const passwordHash = await hashPassword(password);
   const { userId } = record;
-  await db.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+  const email = await db.$transaction(async (tx) => {
+    // The account may have been blocked since the email was sent.
+    const [user] = await tx.$queryRaw<{ email: string | null }[]>`
+      SELECT email::text AS email FROM "User"
+      WHERE id = ${userId} AND "blockedAt" IS NULL FOR UPDATE`;
+    if (!user) throw invalidToken();
     // The link may have expired, been replaced or been redeemed while bcrypt ran.
     const claimed = await tx.passwordResetToken.deleteMany({
       where: { tokenHash, userId, expiresAt: { gt: new Date() } },
@@ -61,5 +67,10 @@ export async function redeemResetToken(
     if (!claimed.count) throw invalidToken();
     await tx.user.update({ where: { id: userId }, data: { passwordHash } });
     await tx.passwordResetToken.deleteMany({ where: { userId } });
+    return user.email;
   });
+
+  // Only release the sign-in lockout once the new password is committed.
+  const key = signInSchema.shape.email.safeParse(email);
+  if (key.success) signInLimiters.perEmail.resetKey(key.data);
 }
