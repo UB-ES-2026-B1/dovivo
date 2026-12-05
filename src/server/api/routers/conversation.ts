@@ -1,6 +1,6 @@
 import {
-  conversationIdSchema,
   conversationListSchema,
+  conversationMarkReadSchema,
   conversationMessagesSchema,
   conversationReplySchema,
   startConversationSchema,
@@ -14,7 +14,10 @@ import {
 } from "~/server/services/chat-inbox";
 import { startConversation } from "~/server/services/conversations";
 import { getAppUrl, getEmailSender } from "~/server/services/email";
-import { messageRateLimiter } from "~/server/services/rate-limit";
+import {
+  messageRateLimiter,
+  replyRateLimiter,
+} from "~/server/services/rate-limit";
 
 /**
  * Chat between an interested user and a listing's advertiser (contract §7, ADR 0003).
@@ -33,17 +36,12 @@ export const conversationRouter = createTRPCRouter({
   reply: protectedProcedure
     .input(conversationReplySchema)
     .mutation(({ ctx, input }) =>
-      replyToConversation(
-        ctx.db,
-        ctx.session.user.id,
-        input,
-        messageRateLimiter,
-      ),
+      replyToConversation(ctx.db, ctx.session.user.id, input, replyRateLimiter),
     ),
   markRead: protectedProcedure
-    .input(conversationIdSchema)
+    .input(conversationMarkReadSchema)
     .mutation(({ ctx, input }) =>
-      markConversationRead(ctx.db, ctx.session.user.id, input.conversationId),
+      markConversationRead(ctx.db, ctx.session.user.id, input),
     ),
   /**
    * Sends a message to the listing's advertiser and emails them. Creates the conversation if it

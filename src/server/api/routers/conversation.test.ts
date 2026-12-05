@@ -6,7 +6,7 @@ import { createCaller } from "~/server/api/root";
 import { type EmailSender } from "~/server/services/email";
 import {
   messageRateLimiter,
-  MESSAGES_PER_USER_LIMIT,
+  replyRateLimiter,
 } from "~/server/services/rate-limit";
 
 /**
@@ -21,12 +21,12 @@ vi.mock("~/server/services/email", () => ({
 }));
 
 const tx = {
-  conversation: { upsert: vi.fn(), update: vi.fn() },
+  conversation: { upsert: vi.fn(), updateMany: vi.fn() },
   message: { create: vi.fn() },
 };
 const fakeDb = {
   conversation: { findFirst: vi.fn(), findMany: vi.fn() },
-  message: { findMany: vi.fn(), updateMany: vi.fn() },
+  message: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
   property: { findUnique: vi.fn() },
   $transaction: vi.fn(),
 };
@@ -49,6 +49,7 @@ const input = { propertyId: "prop_1", body: "Is it still available?" };
 beforeEach(() => {
   vi.resetAllMocks();
   messageRateLimiter.reset();
+  replyRateLimiter.reset();
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   fakeDb.property.findUnique.mockResolvedValue({
     id: "prop_1",
@@ -191,8 +192,21 @@ describe("my chats access", () => {
           cursor: { createdAt: new Date(NaN), id: "m" },
         }),
       () => caller.markRead({ conversationId: " " }),
+      () => caller.markRead({ ...chat, upToMessageId: " " }),
     ])
       await expect(result()).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("passes the displayed message id to markRead", async () => {
+    fakeDb.conversation.findFirst.mockResolvedValue({
+      interestedUserId: "user_1",
+      advertiserId: "owner_1",
+    });
+    fakeDb.message.findUnique.mockResolvedValue(null);
+    await expect(
+      makeCaller().markRead({ ...chat, upToMessageId: "missing" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(fakeDb.message.updateMany).not.toHaveBeenCalled();
   });
 });
 
@@ -227,21 +241,25 @@ describe("conversation.reply", () => {
     tx.message.create.mockResolvedValue(message);
     expect(await caller.reply(reply)).toEqual(message);
     expect(fakeDb.$transaction).toHaveBeenCalledTimes(1);
-    const [update] = tx.conversation.update.mock.calls[0] as [
-      { where: unknown; data: { lastMessageAt: Date } },
-    ];
-    expect(update.where).toEqual({
-      id: chat.conversationId,
-      OR: [{ interestedUserId: "owner_1" }, { advertiserId: "owner_1" }],
-    });
-    expect(update.data.lastMessageAt).toBeInstanceOf(Date);
+    expect(tx.conversation.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { lastMessageAt: message.createdAt },
+      }),
+    );
     expect(tx.message.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: {
-          ...chat,
+          conversation: {
+            connect: {
+              id: chat.conversationId,
+              OR: [
+                { interestedUserId: "owner_1" },
+                { advertiserId: "owner_1" },
+              ],
+            },
+          },
           body: "See you there",
-          senderId: "owner_1",
-          createdAt: update.data.lastMessageAt,
+          sender: { connect: { id: "owner_1" } },
         },
       }),
     );
@@ -249,20 +267,25 @@ describe("conversation.reply", () => {
     expect(email.send).not.toHaveBeenCalled();
   });
 
-  it("shares the send quota with start and refunds an uncommitted reply", async () => {
+  it("allows 120 replies per user without consuming the 20 email contacts", async () => {
     const caller = makeCaller();
-    for (let i = 2; i < MESSAGES_PER_USER_LIMIT; i++)
-      messageRateLimiter.check("user_1");
-    await caller.start(input);
-    tx.message.create.mockRejectedValueOnce(new Error("write failed"));
-    await expect(caller.reply(reply)).rejects.toThrow("write failed");
+    for (let i = 1; i < 120; i++) replyRateLimiter.check("user_1");
     await caller.reply(reply);
     await expect(caller.reply(reply)).rejects.toMatchObject({
       code: "TOO_MANY_REQUESTS",
     });
+    for (let i = 1; i < 20; i++) messageRateLimiter.check("user_1");
+    await caller.start(input);
     await expect(caller.start(input)).rejects.toMatchObject({
       code: "TOO_MANY_REQUESTS",
     });
     expect(email.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("still allows a reply after exhausting the start quota", async () => {
+    for (let i = 0; i < 20; i++) messageRateLimiter.check("user_1");
+    await makeCaller().reply(reply);
+    expect(tx.message.create).toHaveBeenCalledOnce();
+    expect(email.send).not.toHaveBeenCalled();
   });
 });

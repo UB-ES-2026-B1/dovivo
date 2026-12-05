@@ -1,4 +1,4 @@
-import { type Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type AppPrismaClient } from "~/server/db-omit";
@@ -6,11 +6,14 @@ import {
   conversationMessages,
   listConversations,
   markConversationRead,
+  replyToConversation,
 } from "./chat-inbox";
+import { createRateLimiter } from "./rate-limit";
 
 const fake = {
   conversation: { findMany: vi.fn(), findFirst: vi.fn() },
-  message: { findMany: vi.fn(), updateMany: vi.fn() },
+  message: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
+  $transaction: vi.fn(),
 };
 const db = fake as unknown as AppPrismaClient;
 const at = new Date("2026-10-10T09:00:00Z");
@@ -243,9 +246,143 @@ it.each([
       return Promise.resolve({ count: matches.length });
     },
   );
-  expect(await markConversationRead(db, userId, "c2")).toEqual({ count: 1 });
-  expect(await markConversationRead(db, userId, "c2")).toEqual({ count: 0 });
+  expect(
+    await markConversationRead(db, userId, { conversationId: "c2" }),
+  ).toEqual({ count: 1 });
+  expect(
+    await markConversationRead(db, userId, { conversationId: "c2" }),
+  ).toEqual({ count: 0 });
+  expect(fake.message.findUnique).not.toHaveBeenCalled();
   expect(messages.find((m) => m.senderId === userId)?.readAt).toBeNull();
   expect(messages[2]?.readAt).toBe(at);
   expect(messages[3]?.readAt).toBeNull();
+});
+
+describe("markRead through the displayed message", () => {
+  const input = { conversationId: "c2", upToMessageId: "m2" };
+  beforeEach(() => {
+    fake.conversation.findFirst.mockResolvedValue({
+      interestedUserId: "buyer",
+      advertiserId: "owner",
+    });
+  });
+
+  it("limits the incoming unread update to the displayed timestamp and inclusive id", async () => {
+    fake.message.findUnique.mockResolvedValue({ createdAt: at });
+    await markConversationRead(db, "owner", input);
+    // The last displayed message may be outgoing; only the update filters on the sender.
+    expect(fake.message.findUnique).toHaveBeenCalledWith({
+      where: { id: "m2", conversationId: "c2" },
+      select: { createdAt: true },
+    });
+    const [update] = fake.message.updateMany.mock.calls[0] as [
+      Prisma.MessageUpdateManyArgs,
+    ];
+    expect(update.where).toEqual({
+      conversationId: "c2",
+      senderId: "buyer",
+      readAt: null,
+      OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lte: "m2" } }],
+    });
+  });
+
+  it("does not mark anything when the boundary is missing or belongs to another chat", async () => {
+    fake.message.findUnique.mockImplementation(
+      ({ where }: { where: { id: string; conversationId: string } }) => {
+        return where.id === "m2" && where.conversationId === "another"
+          ? { createdAt: at }
+          : null;
+      },
+    );
+    for (const id of ["m2", "missing"]) {
+      await expect(
+        markConversationRead(db, "owner", { ...input, upToMessageId: id }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+    expect(fake.message.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("replyToConversation", () => {
+  const input = { conversationId: "c2", body: "Hello" };
+  const tx = {
+    message: { create: vi.fn() },
+    conversation: { updateMany: vi.fn() },
+  };
+  const limiter = createRateLimiter({ limit: 3, windowMs: 60_000 });
+  const reply = () => replyToConversation(db, "buyer", input, limiter);
+  beforeEach(() => {
+    limiter.reset();
+    fake.conversation.findFirst.mockResolvedValue({
+      interestedUserId: "buyer",
+      advertiserId: "owner",
+    });
+    tx.message.create.mockResolvedValue(incoming);
+    fake.$transaction.mockImplementation((run: (t: typeof tx) => unknown) =>
+      run(tx),
+    );
+  });
+
+  it("advances null or older activity but preserves a newer committed reply", async () => {
+    let activity: Date | null = null;
+    tx.conversation.updateMany.mockImplementation(
+      ({
+        where,
+        data,
+      }: {
+        where: {
+          id: string;
+          OR: [{ lastMessageAt: null }, { lastMessageAt: { lt: Date } }];
+        };
+        data: { lastMessageAt: Date };
+      }) => {
+        expect(where.id).toBe(input.conversationId);
+        if (
+          activity === where.OR[0].lastMessageAt ||
+          (activity && activity < where.OR[1].lastMessageAt.lt)
+        ) {
+          activity = data.lastMessageAt;
+        }
+      },
+    );
+    const newer = new Date(at.getTime() + 2);
+    const delayed = new Date(at.getTime() + 1);
+    for (const createdAt of [at, newer, delayed]) {
+      const saved = { ...incoming, createdAt };
+      tx.message.create.mockResolvedValueOnce(saved);
+      expect(await reply()).toEqual(saved);
+      expect(activity).toEqual(createdAt === delayed ? newer : createdAt);
+    }
+    expect(fake.$transaction).toHaveBeenCalledTimes(3);
+    await expect(reply()).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+    expect(tx.message.create).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(["P2025", "P2003"])(
+    "returns NOT_FOUND and refunds a reply if its conversation disappears (%s)",
+    async (code) => {
+      limiter.check("buyer");
+      limiter.check("buyer");
+      tx.message.create.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError("Conversation deleted", {
+          code,
+          clientVersion: "6",
+        }),
+      );
+      await expect(reply()).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(tx.conversation.updateMany).not.toHaveBeenCalled();
+      expect(await reply()).toEqual(incoming);
+      await expect(reply()).rejects.toMatchObject({
+        code: "TOO_MANY_REQUESTS",
+      });
+    },
+  );
+
+  it("refunds and propagates other transaction failures", async () => {
+    const error = new Error("commit failed");
+    fake.$transaction.mockRejectedValueOnce(error);
+    await expect(reply()).rejects.toBe(error);
+    for (let i = 0; i < 3; i++)
+      expect(limiter.check("buyer").allowed).toBe(true);
+  });
 });

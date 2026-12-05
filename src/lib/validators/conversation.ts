@@ -45,6 +45,9 @@ export const conversationMessagesSchema = conversationIdSchema.extend({
 export const conversationReplySchema = conversationIdSchema.extend({
   body: messageBodySchema,
 });
+export const conversationMarkReadSchema = conversationIdSchema.extend({
+  upToMessageId: id.optional(),
+});
 
 export type ConversationListInput = z.input<typeof conversationListSchema>;
 export type ConversationListParams = z.output<typeof conversationListSchema>;
@@ -55,4 +58,11 @@ export type ConversationMessagesParams = z.output<
   typeof conversationMessagesSchema
 >;
 export type ConversationReplyInput = z.input<typeof conversationReplySchema>;
+export type ConversationReplyParams = z.output<typeof conversationReplySchema>;
+export type ConversationMarkReadInput = z.input<
+  typeof conversationMarkReadSchema
+>;
+export type ConversationMarkReadParams = z.output<
+  typeof conversationMarkReadSchema
+>;
 export type ConversationIdInput = z.input<typeof conversationIdSchema>;

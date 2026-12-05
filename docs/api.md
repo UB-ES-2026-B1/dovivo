@@ -288,13 +288,17 @@ All four procedures require a session (`UNAUTHORIZED` otherwise). For the three 
   Reading this query does not change `readAt`.
 - `conversation.reply({ conversationId, body })` → the saved message, same shape as in `items`.
   `conversationReplySchema` trims and validates `body` (1–2000 characters; `BAD_REQUEST`).
-  `start` and `reply` share one limit of 20 messages/hour per user (`TOO_MANY_REQUESTS`).
+  `reply` allows 120 replies/hour per user across all chats. This is separate from the
+  20 contacts/hour via `start`; exceeding either quota gives `TOO_MANY_REQUESTS` on that procedure.
   An unavailable listing can still receive replies in an existing chat. On success refresh
   the newest messages and inbox. Reply email notifications belong to US-23.
-- `conversation.markRead({ conversationId })` → `{ count }`, the number newly marked. Call on
-  opening the chat and when polling delivers unread incoming messages. Repeating the mutation
-  preserves existing timestamps and returns zero if nothing else arrived. Invalidate the inbox
-  unread count after marking.
+- `conversation.markRead({ conversationId, upToMessageId? })` → `{ count }`, the number newly marked.
+  After displaying a page or poll result, pass the id of the newest message shown (from either
+  participant). Only unread incoming messages through that message in `(createdAt, id)` order,
+  inclusive, are marked. Later messages stay unread. An unknown id or one from another chat
+  returns `NOT_FOUND` and marks nothing. Omitting the id marks **all** current incoming unread
+  messages. Repeating the same acknowledgement preserves existing read timestamps. Invalidate
+  the inbox unread count after marking.
 
 Both queries default to 20 items (max 50). Pass `nextCursor` back unchanged as `cursor`
 (`undefined` at the end); it includes a `Date` transported by superjson and an id for ties

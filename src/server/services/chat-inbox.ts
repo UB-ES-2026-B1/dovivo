@@ -3,10 +3,12 @@ import { TRPCError } from "@trpc/server";
 
 import {
   type ConversationListParams,
+  type ConversationMarkReadParams,
   type ConversationMessagesParams,
-  type ConversationReplyInput,
+  type ConversationReplyParams,
 } from "~/lib/validators/conversation";
 import { type AppPrismaClient } from "~/server/db-omit";
+import { advanceLastMessageAt } from "./conversations";
 import { favouriteAvailability } from "./favourites";
 import { propertyCardSelect, withPhotoUrls } from "./property-card";
 import { type RateLimiter } from "./rate-limit";
@@ -180,11 +182,27 @@ async function requireParticipant(
 export async function markConversationRead(
   db: AppPrismaClient,
   userId: string,
-  conversationId: string,
+  { conversationId, upToMessageId }: ConversationMarkReadParams,
 ) {
   const senderId = await requireParticipant(db, userId, conversationId);
+  const where: Prisma.MessageWhereInput = {
+    conversationId,
+    senderId,
+    readAt: null,
+  };
+  if (upToMessageId !== undefined) {
+    const boundary = await db.message.findUnique({
+      where: { id: upToMessageId, conversationId },
+      select: { createdAt: true },
+    });
+    if (!boundary) throw new TRPCError({ code: "NOT_FOUND" });
+    where.OR = [
+      { createdAt: { lt: boundary.createdAt } },
+      { createdAt: boundary.createdAt, id: { lte: upToMessageId } },
+    ];
+  }
   return db.message.updateMany({
-    where: { conversationId, senderId, readAt: null },
+    where,
     data: { readAt: new Date() },
   });
 }
@@ -192,7 +210,7 @@ export async function markConversationRead(
 export async function replyToConversation(
   db: AppPrismaClient,
   userId: string,
-  { conversationId, body }: ConversationReplyInput,
+  { conversationId, body }: ConversationReplyParams,
   limiter: Pick<RateLimiter, "check" | "refund">,
 ) {
   await requireParticipant(db, userId, conversationId);
@@ -205,22 +223,24 @@ export async function replyToConversation(
   let message: Prisma.MessageGetPayload<{ select: typeof messageSelect }>;
   try {
     message = await db.$transaction(async (tx) => {
-      const createdAt = new Date();
-      await tx.conversation.update({
-        where: { id: conversationId, ...participantFilter(userId) },
-        data: { lastMessageAt: createdAt },
-        select: { id: true },
-      });
-      return tx.message.create({
-        data: { conversationId, senderId: userId, body, createdAt },
+      const saved = await tx.message.create({
+        data: {
+          conversation: {
+            connect: { id: conversationId, ...participantFilter(userId) },
+          },
+          sender: { connect: { id: userId } },
+          body,
+        },
         select: messageSelect,
       });
+      await advanceLastMessageAt(tx, conversationId, saved.createdAt);
+      return saved;
     });
   } catch (error) {
     limiter.refund(userId);
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2025"
+      (error.code === "P2025" || error.code === "P2003")
     ) {
       throw new TRPCError({ code: "NOT_FOUND" });
     }
