@@ -28,3 +28,31 @@ export const startConversationSchema = z.object({
 /** What the form sends, e.g. for react-hook-form with `zodResolver`. */
 export type StartConversationInput = z.input<typeof startConversationSchema>;
 export type StartConversationParams = z.output<typeof startConversationSchema>;
+
+const id = z.string().trim().min(1).max(50);
+const limit = z.number().int().min(1).max(50).default(20);
+
+export const conversationListSchema = z.object({
+  limit,
+  cursor: z.object({ lastMessageAt: z.date().nullable(), id }).optional(),
+});
+
+export const conversationIdSchema = z.object({ conversationId: id });
+export const conversationMessagesSchema = conversationIdSchema.extend({
+  limit,
+  cursor: z.object({ createdAt: z.date(), id }).optional(),
+});
+export const conversationReplySchema = conversationIdSchema.extend({
+  body: messageBodySchema,
+});
+
+export type ConversationListInput = z.input<typeof conversationListSchema>;
+export type ConversationListParams = z.output<typeof conversationListSchema>;
+export type ConversationMessagesInput = z.input<
+  typeof conversationMessagesSchema
+>;
+export type ConversationMessagesParams = z.output<
+  typeof conversationMessagesSchema
+>;
+export type ConversationReplyInput = z.input<typeof conversationReplySchema>;
+export type ConversationIdInput = z.input<typeof conversationIdSchema>;

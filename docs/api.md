@@ -267,6 +267,39 @@ as the server.
 - The advertiser gets an email with the message and a link to the listing. If the email fails,
   the message is still saved and the call succeeds: there's no "email failed" error to show.
 
+## My chats (US-22)
+
+All four procedures require a session (`UNAUTHORIZED` otherwise). For the three taking
+`conversationId`, a missing chat and one belonging to somebody else both give `NOT_FOUND`.
+
+- `conversation.list({ limit?, cursor? })` → `{ items, nextCursor }`. Each item has `id`,
+  `property: { id, title, cover, availability }`, `otherParticipant: { name, image }`,
+  `lastMessageAt`, `lastMessage: { senderId, preview }` (first 120 characters), and `unreadCount`
+  (incoming unread messages only). Newest activity first, then descending `id`; chats with
+  no messages come last and have `lastMessageAt: null` and `lastMessage: null`. Cover and
+  availability follow the favourites table above. Soft-deleted listings stay in the inbox
+  as `UNAVAILABLE`. Refetch on focus.
+- `conversation.messages({ conversationId, limit?, cursor? })` → `{ conversation, items, nextCursor }`.
+  The header `conversation` contains `id`, `property` and `otherParticipant` as above. Each
+  message is `{ id, senderId, body, createdAt, readAt }`; compare `senderId` with the session
+  user id for outgoing bubbles. The first page contains the **latest** messages, displayed
+  oldest first (`id` ascending breaks timestamp ties). Prepend subsequent pages to load
+  older history. Poll the first page every few seconds while the chat is open and focused.
+  Reading this query does not change `readAt`.
+- `conversation.reply({ conversationId, body })` → the saved message, same shape as in `items`.
+  `conversationReplySchema` trims and validates `body` (1–2000 characters; `BAD_REQUEST`).
+  `start` and `reply` share one limit of 20 messages/hour per user (`TOO_MANY_REQUESTS`).
+  An unavailable listing can still receive replies in an existing chat. On success refresh
+  the newest messages and inbox. Reply email notifications belong to US-23.
+- `conversation.markRead({ conversationId })` → `{ count }`, the number newly marked. Call on
+  opening the chat and when polling delivers unread incoming messages. Repeating the mutation
+  preserves existing timestamps and returns zero if nothing else arrived. Invalidate the inbox
+  unread count after marking.
+
+Both queries default to 20 items (max 50). Pass `nextCursor` back unchanged as `cursor`
+(`undefined` at the end); it includes a `Date` transported by superjson and an id for ties
+(`lastMessageAt` can be `null` for the inbox). Use `getNextPageParam: (p) => p.nextCursor`.
+
 ## Open points
 
 Pending decisions already listed in contract §10 and in §7 "Contracte API (T-06)" are not

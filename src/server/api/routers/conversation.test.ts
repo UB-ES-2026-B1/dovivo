@@ -4,11 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createCaller } from "~/server/api/root";
 import { type EmailSender } from "~/server/services/email";
-import { messageRateLimiter } from "~/server/services/rate-limit";
+import {
+  messageRateLimiter,
+  MESSAGES_PER_USER_LIMIT,
+} from "~/server/services/rate-limit";
 
 /**
- * Router tests for `conversation.start` (US-21): access, input and wiring. The logic itself is
- * tested in `src/server/services/conversations.test.ts`.
+ * Conversation router access, validation and wiring (US-21 and US-22).
  */
 
 const email = { send: vi.fn<EmailSender["send"]>() };
@@ -19,10 +21,12 @@ vi.mock("~/server/services/email", () => ({
 }));
 
 const tx = {
-  conversation: { upsert: vi.fn() },
+  conversation: { upsert: vi.fn(), update: vi.fn() },
   message: { create: vi.fn() },
 };
 const fakeDb = {
+  conversation: { findFirst: vi.fn(), findMany: vi.fn() },
+  message: { findMany: vi.fn(), updateMany: vi.fn() },
   property: { findUnique: vi.fn() },
   $transaction: vi.fn(),
 };
@@ -131,4 +135,134 @@ describe("conversation.start input", () => {
       expect(fakeDb.property.findUnique).not.toHaveBeenCalled();
     },
   );
+});
+
+const chat = { conversationId: "conv_1" };
+const reply = { ...chat, body: "  See you there  " };
+const chatCalls = {
+  messages: (caller: ReturnType<typeof makeCaller>) => caller.messages(chat),
+  reply: (caller: ReturnType<typeof makeCaller>) => caller.reply(reply),
+  markRead: (caller: ReturnType<typeof makeCaller>) => caller.markRead(chat),
+};
+
+describe("my chats access", () => {
+  it.each(
+    Object.entries({
+      ...chatCalls,
+      list: (caller: ReturnType<typeof makeCaller>) => caller.list({}),
+    }),
+  )("%s requires a session", async (_name, call) => {
+    await expect(call(makeCaller(null))).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    expect(fakeDb.conversation.findFirst).not.toHaveBeenCalled();
+    expect(fakeDb.conversation.findMany).not.toHaveBeenCalled();
+  });
+
+  it.each(Object.entries(chatCalls))(
+    "%s hides missing and other users' chats",
+    async (_name, call) => {
+      fakeDb.conversation.findFirst.mockResolvedValue(null);
+      await expect(call(makeCaller())).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+      const [query] = fakeDb.conversation.findFirst.mock.calls[0] as [
+        { where: unknown },
+      ];
+      expect(query.where).toEqual({
+        id: chat.conversationId,
+        OR: [{ interestedUserId: "user_1" }, { advertiserId: "user_1" }],
+      });
+      expect(fakeDb.$transaction).not.toHaveBeenCalled();
+      expect(fakeDb.message.findMany).not.toHaveBeenCalled();
+      expect(fakeDb.message.updateMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects invalid page sizes, cursors and blank chat ids", async () => {
+    const caller = makeCaller();
+    for (const result of [
+      () => caller.list({ limit: 51 }),
+      () => caller.list({ cursor: { lastMessageAt: null, id: "" } }),
+      () => caller.messages({ ...chat, limit: 0 }),
+      () =>
+        caller.messages({
+          ...chat,
+          cursor: { createdAt: new Date(NaN), id: "m" },
+        }),
+      () => caller.markRead({ conversationId: " " }),
+    ])
+      await expect(result()).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+});
+
+describe("conversation.reply", () => {
+  beforeEach(() => {
+    fakeDb.conversation.findFirst.mockResolvedValue({
+      interestedUserId: "user_1",
+      advertiserId: "owner_1",
+    });
+  });
+
+  it.each(["", "  ", "a".repeat(2001)])(
+    "rejects invalid message text",
+    async (body) => {
+      await expect(makeCaller().reply({ ...chat, body })).rejects.toMatchObject(
+        { code: "BAD_REQUEST" },
+      );
+      expect(fakeDb.$transaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("saves a trimmed reply and activity time in one transaction even for an unavailable listing", async () => {
+    fakeDb.property.findUnique.mockResolvedValue(null);
+    const caller = makeCaller(session("owner_1"));
+    const message = {
+      id: "m1",
+      body: "See you there",
+      createdAt: new Date(),
+      senderId: "owner_1",
+      readAt: null,
+    };
+    tx.message.create.mockResolvedValue(message);
+    expect(await caller.reply(reply)).toEqual(message);
+    expect(fakeDb.$transaction).toHaveBeenCalledTimes(1);
+    const [update] = tx.conversation.update.mock.calls[0] as [
+      { where: unknown; data: { lastMessageAt: Date } },
+    ];
+    expect(update.where).toEqual({
+      id: chat.conversationId,
+      OR: [{ interestedUserId: "owner_1" }, { advertiserId: "owner_1" }],
+    });
+    expect(update.data.lastMessageAt).toBeInstanceOf(Date);
+    expect(tx.message.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          ...chat,
+          body: "See you there",
+          senderId: "owner_1",
+          createdAt: update.data.lastMessageAt,
+        },
+      }),
+    );
+    expect(fakeDb.property.findUnique).not.toHaveBeenCalled();
+    expect(email.send).not.toHaveBeenCalled();
+  });
+
+  it("shares the send quota with start and refunds an uncommitted reply", async () => {
+    const caller = makeCaller();
+    for (let i = 2; i < MESSAGES_PER_USER_LIMIT; i++)
+      messageRateLimiter.check("user_1");
+    await caller.start(input);
+    tx.message.create.mockRejectedValueOnce(new Error("write failed"));
+    await expect(caller.reply(reply)).rejects.toThrow("write failed");
+    await caller.reply(reply);
+    await expect(caller.reply(reply)).rejects.toMatchObject({
+      code: "TOO_MANY_REQUESTS",
+    });
+    await expect(caller.start(input)).rejects.toMatchObject({
+      code: "TOO_MANY_REQUESTS",
+    });
+    expect(email.send).toHaveBeenCalledTimes(1);
+  });
 });
