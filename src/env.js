@@ -41,6 +41,7 @@ export const env = createEnv({
       .default("false")
       .transform((value) => value === "true"),
     EMAIL_FROM: z.string().default("dovivo <no-reply@dovivo.local>"),
+    CONTACT_EMAIL: z.string().email().optional(),
     // Public URL of the app, for the links in the emails.
     APP_URL: z.string().url().default("http://localhost:3000"),
     NODE_ENV: z
@@ -80,6 +81,7 @@ export const env = createEnv({
     SMTP_PASSWORD: process.env.SMTP_PASSWORD,
     SMTP_SECURE: process.env.SMTP_SECURE,
     EMAIL_FROM: process.env.EMAIL_FROM,
+    CONTACT_EMAIL: process.env.CONTACT_EMAIL,
     APP_URL: process.env.APP_URL,
     NODE_ENV: process.env.NODE_ENV,
   },

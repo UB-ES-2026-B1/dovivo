@@ -34,7 +34,7 @@ export function escapeHtml(value: string): string {
 }
 
 /** One line: a title with line breaks can't add lines to the subject. */
-function oneLine(value: string): string {
+export function oneLine(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
