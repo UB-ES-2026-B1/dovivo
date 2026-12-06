@@ -11,11 +11,15 @@ const NAV = [
   { href: "/publish", label: "Publish" },
 ];
 
-/** Only for signed-in users: a visitor has no favourites (US-14.F2) nor listings (US-19.F1). */
+/**
+ * Only for signed-in users: a visitor has no favourites (US-14.F2), listings (US-19.F1) nor
+ * chats (US-22.F1).
+ */
 const SIGNED_IN_NAV = [
   ...NAV,
   { href: "/my-listings", label: "My listings" },
   { href: "/favourites", label: "Favourites" },
+  { href: "/chats", label: "Chats" },
 ];
 
 /**
@@ -47,7 +51,7 @@ export async function SiteHeader() {
         </Link>
         <nav
           aria-label="Main"
-          className="order-last flex w-full items-center gap-6 text-sm font-medium sm:order-none sm:ml-auto sm:w-auto"
+          className="order-last flex w-full flex-wrap items-center gap-x-6 gap-y-1 text-sm font-medium sm:order-none sm:ml-auto sm:w-auto sm:flex-nowrap"
         >
           {(session ? SIGNED_IN_NAV : NAV).map((item) => (
             <Link
