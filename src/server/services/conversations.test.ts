@@ -11,7 +11,7 @@ import { type ConversationsDb, startConversation } from "./conversations";
  */
 
 const tx = {
-  conversation: { upsert: vi.fn() },
+  conversation: { upsert: vi.fn(), updateMany: vi.fn() },
   message: { create: vi.fn() },
 };
 const fakeDb = {
@@ -132,8 +132,8 @@ describe("startConversation: saving the message", () => {
     const [upsert] = tx.conversation.upsert.mock.calls[0] as [
       {
         where: unknown;
-        create: { lastMessageAt: Date };
-        update: { lastMessageAt: Date };
+        create: unknown;
+        update: { updatedAt: Date };
       },
     ];
     expect(upsert).toMatchObject({
@@ -150,9 +150,16 @@ describe("startConversation: saving the message", () => {
       },
       select: { id: true },
     });
-    const sentAt = upsert.create.lastMessageAt;
+    const sentAt = upsert.update.updatedAt;
     expect(sentAt).toBeInstanceOf(Date);
-    expect(upsert.update).toEqual({ lastMessageAt: sentAt });
+    expect(upsert.update).not.toHaveProperty("lastMessageAt");
+    expect(tx.conversation.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "conv_1",
+        OR: [{ lastMessageAt: null }, { lastMessageAt: { lt: sentAt } }],
+      },
+      data: { lastMessageAt: sentAt },
+    });
 
     expect(tx.message.create).toHaveBeenCalledWith({
       data: {
