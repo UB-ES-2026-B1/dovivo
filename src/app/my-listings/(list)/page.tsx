@@ -2,6 +2,7 @@ import { type Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { secondaryActionClass } from "~/app/_lib/action-styles";
 import { cardLocation } from "~/app/_lib/listing-text";
 import {
   editListingHref,
@@ -11,10 +12,7 @@ import {
   myListingStatusLabel,
   myListingStatusTone,
 } from "~/app/_lib/my-listings";
-import {
-  DeleteListingButton,
-  secondaryActionClass,
-} from "~/app/my-listings/delete-listing-button";
+import { DeleteListingButton } from "~/app/my-listings/delete-listing-button";
 import { formatPrice } from "~/lib/format";
 import { auth } from "~/server/auth";
 import { api } from "~/trpc/server";

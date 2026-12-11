@@ -1,18 +1,16 @@
 "use client";
 
-import { useId, useRef } from "react";
+import { useId, useRef, useState } from "react";
 
+import { secondaryActionClass } from "~/app/_lib/action-styles";
 import { deleteListingHref } from "~/app/_lib/my-listings";
 import {
   DeleteListingForm,
   DeleteListingWarning,
 } from "~/app/my-listings/delete-listing-form";
 
-export const secondaryActionClass =
-  "inline-flex items-center justify-center rounded-full border border-slate-300 bg-white px-4 py-1.5 text-sm font-medium text-slate-700 hover:border-emerald-700 hover:text-emerald-700 focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:outline-none";
-
 /**
- * "Delete" with a confirmation first (US-19: "puc eliminar un anunci després de confirmar-ho").
+ * "Delete" with a confirmation first (US-19: "I can delete a listing after confirming it").
  * It is a link to the confirmation page, so it works before JavaScript loads; with JavaScript it
  * opens the same confirmation in a modal `<dialog>` instead (focus trapped, Escape closes it).
  */
@@ -25,11 +23,14 @@ export function DeleteListingButton({
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const headingId = useId();
+  // Changes on every open: the form below remounts, so an error from the last try is gone.
+  const [openCount, setOpenCount] = useState(0);
 
   function open(event: React.MouseEvent<HTMLAnchorElement>) {
     // Let Ctrl/Cmd-click open the page in a new tab, as with any link.
     if (event.metaKey || event.ctrlKey || event.shiftKey) return;
     event.preventDefault();
+    setOpenCount((count) => count + 1);
     dialogRef.current?.showModal();
   }
 
@@ -56,6 +57,7 @@ export function DeleteListingButton({
         </div>
         <div className="mt-6">
           <DeleteListingForm
+            key={openCount}
             propertyId={propertyId}
             cancel={
               <button

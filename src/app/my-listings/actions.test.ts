@@ -5,9 +5,10 @@ import { ZodError } from "zod";
 import { emptyPropertyFormValues } from "~/app/_lib/property-form";
 import { initialDeleteListingState } from "~/app/my-listings/form-state";
 
-const { update, remove, redirect } = vi.hoisted(() => ({
+const { update, remove, redirect, revalidatePath } = vi.hoisted(() => ({
   update: vi.fn(),
   remove: vi.fn(),
+  revalidatePath: vi.fn(),
   // Like Next's `redirect`, it throws so the action stops there.
   redirect: vi.fn((url: string) => {
     throw new Error(`REDIRECT ${url}`);
@@ -18,6 +19,7 @@ vi.mock("~/trpc/server", () => ({
   api: { property: { update, delete: remove } },
 }));
 vi.mock("next/navigation", () => ({ redirect }));
+vi.mock("next/cache", () => ({ revalidatePath }));
 
 const { deleteListing, updateListing } = await import("./actions");
 
@@ -69,6 +71,27 @@ describe("updateListing", () => {
         hasParking: false,
       }),
     );
+  });
+
+  it("refreshes the cached pages before going back", async () => {
+    update.mockResolvedValue({ id: "prop_1" });
+
+    await expect(updateListing(initialEditState, editForm())).rejects.toThrow(
+      "REDIRECT",
+    );
+
+    expect(revalidatePath).toHaveBeenCalledWith("/", "layout");
+    expect(revalidatePath.mock.invocationCallOrder[0]).toBeLessThan(
+      redirect.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("refreshes nothing when the save fails", async () => {
+    update.mockRejectedValue(new Error("db down"));
+
+    await updateListing(initialEditState, editForm());
+
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 
   it("calls nothing when a field is wrong, and keeps what was typed", async () => {
@@ -145,6 +168,10 @@ describe("deleteListing", () => {
       deleteListing(initialDeleteListingState, deleteForm()),
     ).rejects.toThrow("REDIRECT /my-listings?done=deleted");
     expect(remove).toHaveBeenCalledWith({ id: "prop_1" });
+    expect(revalidatePath).toHaveBeenCalledWith("/", "layout");
+    expect(revalidatePath.mock.invocationCallOrder[0]).toBeLessThan(
+      redirect.mock.invocationCallOrder[0]!,
+    );
   });
 
   it("treats a listing already deleted as done", async () => {
@@ -161,6 +188,7 @@ describe("deleteListing", () => {
     const state = await deleteListing(initialDeleteListingState, deleteForm());
 
     expect(state.error).toMatch(/isn't yours/);
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 
   it("calls nothing without a listing id", async () => {

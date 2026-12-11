@@ -1,6 +1,7 @@
 "use server";
 
 import { TRPCError } from "@trpc/server";
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { ZodError } from "zod";
 
@@ -18,6 +19,14 @@ import { api } from "~/trpc/server";
 
 const NOT_YOURS = "This listing doesn't exist any more or isn't yours.";
 const GENERIC_ERROR = "Something went wrong. Please try again.";
+
+/**
+ * A listing shows up on many pages (My listings, its own page, the search, favourites), so after
+ * changing or deleting one drop every cached page: going back to any of them shows it as it is now.
+ */
+function refreshListingPages() {
+  revalidatePath("/", "layout");
+}
 
 function loginUrl(callbackUrl: string) {
   return `/login?callbackUrl=${encodeURIComponent(callbackUrl)}`;
@@ -61,6 +70,7 @@ export async function updateListing(
     return { values, formError: GENERIC_ERROR };
   }
 
+  refreshListingPages();
   // Outside the try/catch: `redirect` works by throwing.
   redirect(`${MY_LISTINGS_PATH}?done=updated`);
 }
@@ -93,5 +103,6 @@ export async function deleteListing(
     }
   }
 
+  refreshListingPages();
   redirect(`${MY_LISTINGS_PATH}?done=deleted`);
 }
