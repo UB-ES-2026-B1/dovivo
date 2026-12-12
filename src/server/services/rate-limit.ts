@@ -17,6 +17,8 @@ export type RateLimiter = {
   check(key: string): RateLimitResult;
   /** Hands back one call counted by `check` in the current window (no-op once it has ended). */
   refund(key: string): void;
+  /** Clear just this key's counter, e.g. after the owner has recovered the account. */
+  resetKey(key: string): void;
   /** Forget all counters. Meant for tests. */
   reset(): void;
 };
@@ -72,6 +74,9 @@ export function createRateLimiter({
       if (current && current.resetAt > now() && current.count > 0) {
         current.count -= 1;
       }
+    },
+    resetKey(key) {
+      windows.delete(key);
     },
     reset() {
       windows.clear();
@@ -223,6 +228,20 @@ export const messageRateLimiter = createRateLimiter({
   limit: MESSAGES_PER_USER_LIMIT,
   windowMs: MESSAGES_WINDOW_MS,
 });
+
+/** Recovery requests count even when the account doesn't exist or email delivery fails. */
+export const FORGOT_PASSWORD_PER_IP_LIMIT = 15;
+export const FORGOT_PASSWORD_PER_EMAIL_LIMIT = 3;
+export const forgotPasswordLimiters = {
+  perIp: createRateLimiter({
+    limit: FORGOT_PASSWORD_PER_IP_LIMIT,
+    windowMs: FIFTEEN_MINUTES_MS,
+  }),
+  perEmail: createRateLimiter({
+    limit: FORGOT_PASSWORD_PER_EMAIL_LIMIT,
+    windowMs: FIFTEEN_MINUTES_MS,
+  }),
+};
 
 /** Replies across a user's chats have a separate quota from email-triggering contacts. */
 export const REPLIES_PER_USER_LIMIT = 120;
