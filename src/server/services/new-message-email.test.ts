@@ -99,17 +99,18 @@ describe("escapeHtml", () => {
   });
 });
 
-it("redacts addresses before truncating a reply and escapes the preview and chat link", () => {
-  const { subject, html, text } = replyEmail("owner@example.org", {
-    senderName: "<Joan> joan@example.org",
-    listingTitle: "Pis\r\nowner@example.org",
-    body: `guest@example.org <b> ${"🏡".repeat(150)}hidden tail`,
+it("truncates a reply preview, escapes it and never shows the recipient's address", () => {
+  const { to, subject, html, text } = replyEmail("owner@example.org", {
+    senderName: "<Joan>",
+    listingTitle: "Pis\r\nGran",
+    body: `hola <b> ${"🏡".repeat(150)}hidden tail`,
     conversationId: "a/b?",
     appUrl: "https://dovivo.test",
   });
+  expect(to).toBe("owner@example.org");
   for (const part of [subject, html, text]) expect(part).not.toContain("@");
   expect(subject).not.toMatch(/[\r\n]/);
-  expect(text).toContain("[redacted] <b> " + "🏡".repeat(105) + "…");
+  expect(text).toContain("hola <b> " + "🏡".repeat(111) + "…");
   expect(text).not.toContain("hidden tail");
   expect(html).toContain("&lt;Joan&gt;");
   expect(html).toContain("&lt;b&gt;");

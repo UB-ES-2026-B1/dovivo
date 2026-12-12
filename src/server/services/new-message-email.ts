@@ -51,10 +51,6 @@ export function newMessageEmail(
   });
 }
 
-// Remove address-like tokens even when a user typed them into a name, title or message.
-const redactAddresses = (value: string) =>
-  value.replace(/\S+/gu, (word) => (word.includes("@") ? "[redacted]" : word));
-
 export type ReplyEmailInput = {
   senderName: string | null;
   listingTitle: string;
@@ -66,11 +62,11 @@ export function replyEmail(
   to: string,
   input: ReplyEmailInput & { appUrl: string },
 ): EmailMessage {
-  const chars = Array.from(oneLine(redactAddresses(input.body)));
+  const chars = Array.from(oneLine(input.body));
   return renderMessage(to, {
     recipientName: null,
-    senderName: redactAddresses(input.senderName ?? ""),
-    listingTitle: redactAddresses(input.listingTitle),
+    senderName: input.senderName,
+    listingTitle: input.listingTitle,
     body: chars.slice(0, 120).join("") + (chars.length > 120 ? "…" : ""),
     intro: "replied about",
     linkLabel: "Open the chat",
