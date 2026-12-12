@@ -347,7 +347,11 @@ All four procedures require a session (`UNAUTHORIZED` otherwise). For the three 
   `reply` allows 120 replies/hour per user across all chats. This is separate from the
   20 contacts/hour via `start`; exceeding either quota gives `TOO_MANY_REQUESTS` on that procedure.
   An unavailable listing can still receive replies in an existing chat. On success refresh
-  the newest messages and inbox. Reply email notifications belong to US-23.
+  the newest messages and inbox. The first unread reply from a sender triggers an email to
+  the other participant after the response, with the listing title, sender's name, a short
+  preview and a link to `/chats/<conversationId>`. Further replies from that sender do not
+  trigger another email until `markRead` clears all their unread messages in this chat.
+  A recipient without an email address is skipped. Email failures do not affect the reply.
 - `conversation.markRead({ conversationId, upToMessageId? })` → `{ count }`, the number newly marked.
   After displaying a page or poll result, pass the id of the newest message shown (from either
   participant). Only unread incoming messages through that message in `(createdAt, id)` order,
