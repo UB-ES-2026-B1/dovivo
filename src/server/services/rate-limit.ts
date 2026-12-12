@@ -229,6 +229,15 @@ export const messageRateLimiter = createRateLimiter({
   windowMs: MESSAGES_WINDOW_MS,
 });
 
+/** Contact form submissions per trusted IP, or per signed-in user if the IP is unknown. */
+export const CONTACT_PER_IP_LIMIT = 5;
+export const CONTACT_WINDOW_MS = FIFTEEN_MINUTES_MS;
+
+export const contactRateLimiter = createRateLimiter({
+  limit: CONTACT_PER_IP_LIMIT,
+  windowMs: CONTACT_WINDOW_MS,
+});
+
 /** Recovery requests count even when the account doesn't exist or email delivery fails. */
 export const FORGOT_PASSWORD_PER_IP_LIMIT = 15;
 export const FORGOT_PASSWORD_PER_EMAIL_LIMIT = 3;

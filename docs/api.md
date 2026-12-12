@@ -267,6 +267,23 @@ as the server.
 - The advertiser gets an email with the message and a link to the listing. If the email fails,
   the message is still saved and the call succeeds: there's no "email failed" error to show.
 
+## Contact the Dovivo team (US-25)
+
+`api.contact.send.useMutation()` accepts `{ name, email, subject, message }` from visitors
+and signed-in users. The server links the message to the current session; do not send a `userId`.
+Reuse `sendContactSchema` and `SendContactInput` from `~/lib/validators/contact` in the form.
+
+- All four fields are trimmed and required. Limits: name 100 characters, valid email 254,
+  subject 150 and message 5000. For `BAD_REQUEST`, show `error.data?.zodError?.fieldErrors`
+  next to the corresponding fields.
+- Success returns `{ id }`: the message is saved as `OPEN`. If the session's account was
+  deleted, it is saved as a visitor message. Show confirmation immediately: the optional
+  email notification runs after the response.
+- Five submissions per trusted IP per 15 minutes, per server instance; failed saves do not
+  consume quota. On `TOO_MANY_REQUESTS`, ask the user to try again later. When the IP is
+  unknown (see `TRUSTED_PROXY_COUNT`), the same limit applies per signed-in user;
+  visitors without a trusted IP skip the limit.
+
 ## Password recovery (US-08)
 
 Both tRPC mutations are public. Use `forgotPasswordSchema` / `resetPasswordSchema`
