@@ -9,6 +9,14 @@ import { normalizeSearchText } from "~/lib/search-text";
  * Keep the enum values aligned with `prisma/schema.prisma`.
  */
 export const listingTypeSchema = z.enum(["SALE", "RENT"]);
+export const propertySortSchema = z.enum([
+  "NEWEST",
+  "PRICE_ASC",
+  "PRICE_DESC",
+  "AREA_DESC",
+]);
+export type PropertySort = z.infer<typeof propertySortSchema>;
+
 export const propertyTypeSchema = z.enum([
   "APARTMENT",
   "HOUSE",
@@ -40,6 +48,41 @@ const searchableText = (schema: z.ZodString) =>
 /** Integer that fits an `Int` column; `.positive()` / `.nonnegative()` are added per field. */
 const dbIntSchema = z.number().int().max(DB_INT_MAX);
 
+// SORT:id:key. The key is an ISO timestamp, an integer, or "null".
+const cursorPattern = /^([^:]+):([\w-]{1,50}):(.+)$/;
+const cursorTimestamp = z.string().datetime({ precision: 3 });
+const legacyCuid = /^c[a-z0-9]{24}$/;
+const propertyCursorSchema = z
+  .string()
+  .max(100)
+  .transform((token, ctx) => {
+    if (legacyCuid.test(token)) {
+      return { sort: "NEWEST" as const, id: token, key: undefined };
+    }
+    const [, prefix, id, key] = cursorPattern.exec(token) ?? [];
+    const sort = propertySortSchema.options.find((option) => option === prefix);
+    if (sort && id && key) {
+      if (sort === "NEWEST") {
+        if (key === "null") return { sort, id, key: null };
+        if (cursorTimestamp.safeParse(key).success)
+          return { sort, id, key: new Date(key) };
+      } else {
+        if (sort === "AREA_DESC" && key === "null")
+          return { sort, id, key: null };
+        const value = Number(key);
+        if (
+          /^-?\d+$/.test(key) &&
+          value >= -DB_INT_MAX - 1 &&
+          value <= DB_INT_MAX
+        ) {
+          return { sort, id, key: value };
+        }
+      }
+    }
+    ctx.addIssue({ code: "custom", message: "Invalid listing cursor." });
+    return z.NEVER;
+  });
+
 export const propertyFiltersSchema = z.object({
   listingType: listingTypeSchema.optional(),
   propertyType: propertyTypeSchema.optional(),
@@ -55,12 +98,14 @@ export const propertyFiltersSchema = z.object({
   maxAreaM2: dbIntSchema.nonnegative().optional(),
   // Only `true` filters (with parking); `false` means "don't care", as an unticked checkbox.
   hasParking: z.boolean().optional(),
+  sort: propertySortSchema.default("NEWEST"),
   limit: z.number().int().min(1).max(50).default(20),
-  cursor: z.string().optional(),
+  cursor: propertyCursorSchema.optional(),
 });
 
-/** Filters stored in SavedSearch.filters: the search filters without pagination state. */
+/** Saved searches describe which listings match, independent of how they are displayed. */
 export const savedSearchFiltersSchema = propertyFiltersSchema.omit({
+  sort: true,
   limit: true,
   cursor: true,
 });
@@ -138,7 +183,8 @@ export const updatePropertySchema =
   propertyIdSchema.merge(createPropertySchema);
 
 export type PropertyIdInput = z.infer<typeof propertyIdSchema>;
-export type PropertyFilters = z.infer<typeof propertyFiltersSchema>;
+export type PropertyFilters = z.input<typeof propertyFiltersSchema>;
+export type ParsedPropertyFilters = z.output<typeof propertyFiltersSchema>;
 export type SavedSearchFilters = z.infer<typeof savedSearchFiltersSchema>;
 /** What the form sends (before the transforms), e.g. for react-hook-form with `zodResolver`. */
 export type CreatePropertyInput = z.input<typeof createPropertySchema>;
