@@ -4,6 +4,8 @@ import {
   createPropertySchema,
   propertyFiltersSchema,
   propertyIdSchema,
+  setPropertyStatusSchema,
+  type SetPropertyStatusInput,
   updatePropertySchema,
 } from "~/lib/validators/property";
 import { photoRouter } from "~/server/api/routers/photo";
@@ -22,29 +24,39 @@ import { myListingSelect, toMyListing } from "~/server/services/my-listings";
 import { propertySearchColumns } from "~/lib/search-text";
 import { type AppPrismaClient } from "~/server/db-omit";
 
-/**
- * An owner-scoped `updateMany` changed nothing: works out why, only to return the right error.
- * NOT_FOUND if the listing is missing or soft-deleted, FORBIDDEN if it belongs to someone else,
- * and `otherwise` (or NOT_FOUND) when it is the user's own listing in a state the change doesn't
- * allow.
- */
+// Source states for each target. Excluding the target itself keeps retries from bumping updatedAt.
+const statusSources: Record<
+  SetPropertyStatusInput["status"],
+  SetPropertyStatusInput["status"][]
+> = {
+  PUBLISHED: ["RESERVED", "CLOSED"],
+  RESERVED: ["PUBLISHED"],
+  CLOSED: ["PUBLISHED", "RESERVED"],
+};
+
+/** Diagnose an owner-scoped update that matched no row. Only an already-applied status succeeds. */
 async function ownedListingError(
   db: { property: Pick<AppPrismaClient["property"], "findUnique"> },
   id: string,
   userId: string,
-  otherwise?: TRPCError,
-): Promise<TRPCError> {
+  conflictMessage?: string,
+  requestedStatus?: SetPropertyStatusInput["status"],
+): Promise<void> {
   const property = await db.property.findUnique({
     where: { id },
-    select: { ownerId: true, deletedAt: true },
+    select: { ownerId: true, deletedAt: true, status: true },
   });
   if (!property || property.deletedAt) {
-    return new TRPCError({ code: "NOT_FOUND" });
+    throw new TRPCError({ code: "NOT_FOUND" });
   }
   if (property.ownerId !== userId) {
-    return new TRPCError({ code: "FORBIDDEN" });
+    throw new TRPCError({ code: "FORBIDDEN" });
   }
-  return otherwise ?? new TRPCError({ code: "NOT_FOUND" });
+  if (requestedStatus && property.status === requestedStatus) return;
+  if (conflictMessage) {
+    throw new TRPCError({ code: "CONFLICT", message: conflictMessage });
+  }
+  throw new TRPCError({ code: "NOT_FOUND" });
 }
 
 export const propertyRouter = createTRPCRouter({
@@ -126,18 +138,40 @@ export const propertyRouter = createTRPCRouter({
       });
 
       if (count === 0) {
-        throw await ownedListingError(
+        await ownedListingError(
           ctx.db,
           input.id,
           ctx.session.user.id,
-          new TRPCError({
-            code: "CONFLICT",
-            message: "Only draft listings can be published.",
-          }),
+          "Only draft listings can be published.",
         );
       }
 
       return ctx.db.property.findUniqueOrThrow({ where: { id: input.id } });
+    }),
+
+  setStatus: protectedProcedure
+    .input(setPropertyStatusSchema)
+    .mutation(async ({ ctx, input: { id, status } }) => {
+      const ownerId = ctx.session.user.id;
+      const { count } = await ctx.db.property.updateMany({
+        where: {
+          id,
+          ownerId,
+          deletedAt: null,
+          status: { in: statusSources[status] },
+        },
+        data: { status },
+      });
+      if (count === 0) {
+        await ownedListingError(
+          ctx.db,
+          id,
+          ownerId,
+          "This status change is not allowed. Publish drafts first, and reopen closed listings before reserving them.",
+          status,
+        );
+      }
+      return { id, status };
     }),
 
   /**
@@ -168,7 +202,7 @@ export const propertyRouter = createTRPCRouter({
       });
 
       if (count === 0) {
-        throw await ownedListingError(ctx.db, id, ctx.session.user.id);
+        await ownedListingError(ctx.db, id, ctx.session.user.id);
       }
 
       return ctx.db.property.findUniqueOrThrow({ where: { id } });
@@ -188,7 +222,7 @@ export const propertyRouter = createTRPCRouter({
       });
 
       if (count === 0) {
-        throw await ownedListingError(ctx.db, input.id, ctx.session.user.id);
+        await ownedListingError(ctx.db, input.id, ctx.session.user.id);
       }
 
       return { id: input.id };

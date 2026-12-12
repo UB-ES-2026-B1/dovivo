@@ -323,6 +323,37 @@ a snapshot. A malformed cursor, a cursor from another sort, or an unknown `sort`
 `BAD_REQUEST`. A bare cuid from before US-11 is accepted with `NEWEST` only; if that row has
 been physically deleted, the legacy cursor has no position to recover and returns an empty page.
 
+## Reserve, close or reopen a listing (US-20)
+
+`api.property.setStatus.useMutation()` takes `{ id, status }` and returns `{ id, status }`.
+Reuse `setPropertyStatusSchema`, `settableListingStatusSchema` and `SetPropertyStatusInput`
+from `~/lib/validators/property`. Only the signed-in owner can change a listing.
+
+| Current status | Allowed new status |
+| --- | --- |
+| `DRAFT` | None here. Use `property.publish` for first publication. |
+| `PUBLISHED` | `RESERVED`, `CLOSED` |
+| `RESERVED` | `PUBLISHED`, `CLOSED` |
+| `CLOSED` | `PUBLISHED` (reopen before reserving again) |
+
+Requesting the current non-draft status succeeds without changing any dates. All transitions
+preserve the original `publishedAt`, including reopening. An invalid input (including target
+`DRAFT`) gives `BAD_REQUEST`; a disallowed transition gives `CONFLICT`. No session gives
+`UNAUTHORIZED`, another owner's listing `FORBIDDEN`, and a missing or soft-deleted listing `NOT_FOUND`.
+
+- **Search and owner dashboard:** `property.list` only shows `PUBLISHED`. Reopening restores the
+  listing to search with its original publication date. `property.mine` includes every status.
+- **Detail and favourites:** `property.byId` stays public for `RESERVED` and `CLOSED` and returns
+  `status`. Use “Reserved”, or for `CLOSED`, “Sold” (`listingType: "SALE"`) / “Rented” (`"RENT"`).
+  `favourite.list` keeps the saved listing with `availability: "RESERVED"` / `"CLOSED"`; reopening
+  restores `"AVAILABLE"`.
+- **Contact:** `RESERVED` still accepts `conversation.start`. For `CLOSED`, hide the contact form:
+  `start` returns `CONFLICT` (“This listing is closed and no longer accepts new contacts.”).
+  Participants can still use `conversation.reply` in an existing chat.
+
+After success, invalidate `property.mine`, `property.byId({ id })`, `property.list` and
+`favourite.list` so cached cards, detail and contact controls reflect the new status.
+
 ## My chats (US-22)
 
 All four procedures require a session (`UNAUTHORIZED` otherwise). For the three taking

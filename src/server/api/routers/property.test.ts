@@ -1,4 +1,4 @@
-import { type PrismaClient } from "@prisma/client";
+import { type ListingStatus, type PrismaClient } from "@prisma/client";
 import { type TRPCError } from "@trpc/server";
 import { type Session } from "next-auth";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -322,6 +322,85 @@ describe("property.publish", () => {
       makeCaller(ownerSession).property.publish({ id: "prop_1" }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(fakeDb.property.findUniqueOrThrow).not.toHaveBeenCalled();
+  });
+});
+
+describe("property.setStatus", () => {
+  const id = baseProperty.id;
+
+  it.each([
+    ["PUBLISHED", "RESERVED", "changed"],
+    ["PUBLISHED", "CLOSED", "changed"],
+    ["RESERVED", "PUBLISHED", "changed"],
+    ["RESERVED", "CLOSED", "changed"],
+    ["CLOSED", "PUBLISHED", "changed"],
+    ["CLOSED", "RESERVED", "conflict"],
+    ["DRAFT", "PUBLISHED", "conflict"],
+    ["DRAFT", "RESERVED", "conflict"],
+    ["DRAFT", "CLOSED", "conflict"],
+    ["PUBLISHED", "PUBLISHED", "unchanged"],
+    ["RESERVED", "RESERVED", "unchanged"],
+    ["CLOSED", "CLOSED", "unchanged"],
+  ] as const)("%s → %s: %s", async (source, status, outcome) => {
+    let matched = false;
+    fakeDb.property.updateMany.mockImplementation(
+      ({ where }: { where: { status: { in: ListingStatus[] } } }) => {
+        matched = where.status.in.includes(source);
+        return { count: Number(matched) };
+      },
+    );
+    fakeDb.property.findUnique.mockResolvedValue({
+      ...baseProperty,
+      status: source,
+    });
+
+    const result = makeCaller(ownerSession).property.setStatus({ id, status });
+    if (outcome === "conflict") {
+      await expect(result).rejects.toMatchObject({ code: "CONFLICT" });
+    } else {
+      await expect(result).resolves.toEqual({ id, status });
+    }
+
+    expect(matched).toBe(outcome === "changed");
+    expect(fakeDb.property.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        id,
+        ownerId: ownerSession.user.id,
+        deletedAt: null,
+        status: { in: expect.any(Array) as ListingStatus[] },
+      },
+      data: { status },
+    });
+    expect(fakeDb.property.findUnique).toHaveBeenCalledTimes(matched ? 0 : 1);
+  });
+
+  it.each([
+    ["missing", null, "NOT_FOUND"],
+    ["deleted", { ...baseProperty, deletedAt: new Date() }, "NOT_FOUND"],
+    ["another owner's", baseProperty, "FORBIDDEN"],
+  ])("rejects a %s listing even on a retry", async (_label, row, code) => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 0 });
+    fakeDb.property.findUnique.mockResolvedValue(row);
+    await expect(
+      makeCaller(otherSession).property.setStatus({ id, status: "PUBLISHED" }),
+    ).rejects.toMatchObject({ code });
+  });
+
+  it("requires a session and a valid target status and id", async () => {
+    await expect(
+      makeCaller(null).property.setStatus({ id, status: "RESERVED" }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    const caller = makeCaller(ownerSession);
+    for (const status of ["DRAFT", "SOLD", "RENTED"]) {
+      await expect(
+        // @ts-expect-error Exercise invalid inputs sent over the wire.
+        caller.property.setStatus({ id, status }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    await expect(
+      caller.property.setStatus({ id: " ", status: "CLOSED" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fakeDb.property.updateMany).not.toHaveBeenCalled();
   });
 });
 
