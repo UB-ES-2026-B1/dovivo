@@ -569,6 +569,48 @@ describe("property.delete", () => {
 });
 
 describe("property.list", () => {
+  it("returns BAD_REQUEST for an unknown sort without querying", async () => {
+    await expect(
+      // @ts-expect-error Exercise an invalid input sent over the wire.
+      makeCaller(null).property.list({ sort: "OLDEST" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fakeDb.property.findMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "",
+    "legacy_id",
+    "NEWEST:",
+    "NEWEST:p:1",
+    "PRICE_ASC:p1:120",
+    "OLDEST:p1:120",
+    "NEWEST:p1:not-a-date",
+    "PRICE_ASC:p1:null",
+    "AREA_DESC:p1:2147483648",
+  ])(
+    "returns BAD_REQUEST for a malformed or mismatched cursor (%j) without querying",
+    async (cursor) => {
+      await expect(
+        makeCaller(null).property.list({ cursor }),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+      expect(fakeDb.property.findMany).not.toHaveBeenCalled();
+      expect(fakeDb.property.count).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects a bare cuid under any sort other than NEWEST", async () => {
+    await expect(
+      makeCaller(null).property.list({
+        sort: "PRICE_ASC",
+        cursor: "cm12345678901234567890123",
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fakeDb.property.findUnique).not.toHaveBeenCalled();
+    expect(fakeDb.property.findMany).not.toHaveBeenCalled();
+  });
+
   it("is public and returns cards with a cover instead of the image list", async () => {
     fakeDb.property.findMany.mockResolvedValue([
       {
