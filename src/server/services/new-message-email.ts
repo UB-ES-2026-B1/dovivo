@@ -40,28 +40,75 @@ export function oneLine(value: string): string {
 
 export function newMessageEmail(
   to: string,
+  input: NewMessageEmailInput,
+): EmailMessage {
+  return renderMessage(to, {
+    ...input,
+    recipientName: input.advertiserName,
+    intro: "sent you a message about your listing",
+    linkLabel: "See the listing",
+    url: input.listingUrl,
+  });
+}
+
+// Remove address-like tokens even when a user typed them into a name, title or message.
+const redactAddresses = (value: string) =>
+  value.replace(/\S+/gu, (word) => (word.includes("@") ? "[redacted]" : word));
+
+export type ReplyEmailInput = {
+  senderName: string | null;
+  listingTitle: string;
+  body: string;
+  conversationId: string;
+};
+
+export function replyEmail(
+  to: string,
+  input: ReplyEmailInput & { appUrl: string },
+): EmailMessage {
+  const chars = Array.from(oneLine(redactAddresses(input.body)));
+  return renderMessage(to, {
+    recipientName: null,
+    senderName: redactAddresses(input.senderName ?? ""),
+    listingTitle: redactAddresses(input.listingTitle),
+    body: chars.slice(0, 120).join("") + (chars.length > 120 ? "…" : ""),
+    intro: "replied about",
+    linkLabel: "Open the chat",
+    url: `${input.appUrl}/chats/${encodeURIComponent(input.conversationId)}`,
+  });
+}
+
+function renderMessage(
+  to: string,
   {
-    advertiserName,
+    recipientName,
     senderName,
     listingTitle,
-    listingUrl,
     body,
-  }: NewMessageEmailInput,
+    intro,
+    linkLabel,
+    url,
+  }: Pick<NewMessageEmailInput, "senderName" | "listingTitle" | "body"> & {
+    recipientName: string | null;
+    intro: string;
+    linkLabel: string;
+    url: string;
+  },
 ): EmailMessage {
   const title = oneLine(listingTitle);
   const sender = oneLine(senderName ?? "") || "A dovivo user";
-  const greeting = advertiserName?.trim()
-    ? `Hi ${oneLine(advertiserName)},`
+  const greeting = recipientName?.trim()
+    ? `Hi ${oneLine(recipientName)},`
     : "Hi,";
 
   const text = [
     greeting,
     "",
-    `${sender} sent you a message about your listing "${title}":`,
+    `${sender} ${intro} "${title}":`,
     "",
     body,
     "",
-    `See the listing: ${listingUrl}`,
+    `${linkLabel}: ${url}`,
     "",
     "— dovivo",
   ].join("\n");
@@ -70,10 +117,10 @@ export function newMessageEmail(
 <html>
   <body style="font-family: sans-serif; color: #1f2937; line-height: 1.5;">
     <p>${escapeHtml(greeting)}</p>
-    <p><strong>${escapeHtml(sender)}</strong> sent you a message about your listing
+    <p><strong>${escapeHtml(sender)}</strong> ${intro}
       <strong>${escapeHtml(title)}</strong>:</p>
     <blockquote style="margin: 16px 0; padding: 12px 16px; border-left: 4px solid #d1d5db; white-space: pre-wrap;">${escapeHtml(body)}</blockquote>
-    <p><a href="${escapeHtml(listingUrl)}">See the listing</a></p>
+    <p><a href="${escapeHtml(url)}">${linkLabel}</a></p>
     <p style="color: #6b7280;">— dovivo</p>
   </body>
 </html>`;

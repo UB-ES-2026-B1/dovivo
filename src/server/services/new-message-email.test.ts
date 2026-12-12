@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { escapeHtml, listingUrl, newMessageEmail } from "./new-message-email";
+import {
+  escapeHtml,
+  listingUrl,
+  newMessageEmail,
+  replyEmail,
+} from "./new-message-email";
 
 const input = {
   advertiserName: "Marta",
@@ -92,4 +97,21 @@ describe("escapeHtml", () => {
       "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;",
     );
   });
+});
+
+it("redacts addresses before truncating a reply and escapes the preview and chat link", () => {
+  const { subject, html, text } = replyEmail("owner@example.org", {
+    senderName: "<Joan> joan@example.org",
+    listingTitle: "Pis\r\nowner@example.org",
+    body: `guest@example.org <b> ${"🏡".repeat(150)}hidden tail`,
+    conversationId: "a/b?",
+    appUrl: "https://dovivo.test",
+  });
+  for (const part of [subject, html, text]) expect(part).not.toContain("@");
+  expect(subject).not.toMatch(/[\r\n]/);
+  expect(text).toContain("[redacted] <b> " + "🏡".repeat(105) + "…");
+  expect(text).not.toContain("hidden tail");
+  expect(html).toContain("&lt;Joan&gt;");
+  expect(html).toContain("&lt;b&gt;");
+  expect(html).toContain('href="https://dovivo.test/chats/a%2Fb%3F"');
 });

@@ -164,19 +164,20 @@ export async function conversationMessages(
   };
 }
 
-async function requireParticipant(
-  db: AppPrismaClient,
+// Serialize unread transitions with other replies, markRead, and start's conversation upsert.
+// The unread lookup must be a separate statement after the lock (Postgres READ COMMITTED).
+async function lockParticipantConversation(
+  tx: Pick<AppPrismaClient, "$queryRaw">,
   userId: string,
   conversationId: string,
 ) {
-  const row = await db.conversation.findFirst({
-    where: { id: conversationId, ...participantFilter(userId) },
-    select: { interestedUserId: true, advertiserId: true },
-  });
+  const [row] = await tx.$queryRaw<
+    { interestedUserId: string; advertiserId: string }[]
+  >`SELECT "interestedUserId", "advertiserId" FROM "Conversation"
+    WHERE id = ${conversationId} AND ("interestedUserId" = ${userId} OR "advertiserId" = ${userId})
+    FOR NO KEY UPDATE`;
   if (!row) throw new TRPCError({ code: "NOT_FOUND" });
-  return row.interestedUserId === userId
-    ? row.advertiserId
-    : row.interestedUserId;
+  return row;
 }
 
 export async function markConversationRead(
@@ -184,26 +185,30 @@ export async function markConversationRead(
   userId: string,
   { conversationId, upToMessageId }: ConversationMarkReadParams,
 ) {
-  const senderId = await requireParticipant(db, userId, conversationId);
-  const where: Prisma.MessageWhereInput = {
-    conversationId,
-    senderId,
-    readAt: null,
-  };
-  if (upToMessageId !== undefined) {
-    const boundary = await db.message.findUnique({
-      where: { id: upToMessageId, conversationId },
-      select: { createdAt: true },
+  return db.$transaction(async (tx) => {
+    const { advertiserId, interestedUserId } =
+      await lockParticipantConversation(tx, userId, conversationId);
+    const senderId = advertiserId === userId ? interestedUserId : advertiserId;
+    const where: Prisma.MessageWhereInput = {
+      conversationId,
+      senderId,
+      readAt: null,
+    };
+    if (upToMessageId !== undefined) {
+      const boundary = await tx.message.findUnique({
+        where: { id: upToMessageId, conversationId },
+        select: { createdAt: true },
+      });
+      if (!boundary) throw new TRPCError({ code: "NOT_FOUND" });
+      where.OR = [
+        { createdAt: { lt: boundary.createdAt } },
+        { createdAt: boundary.createdAt, id: { lte: upToMessageId } },
+      ];
+    }
+    return tx.message.updateMany({
+      where,
+      data: { readAt: new Date() },
     });
-    if (!boundary) throw new TRPCError({ code: "NOT_FOUND" });
-    where.OR = [
-      { createdAt: { lt: boundary.createdAt } },
-      { createdAt: boundary.createdAt, id: { lte: upToMessageId } },
-    ];
-  }
-  return db.message.updateMany({
-    where,
-    data: { readAt: new Date() },
   });
 }
 
@@ -213,31 +218,53 @@ export async function replyToConversation(
   { conversationId, body }: ConversationReplyParams,
   limiter: Pick<RateLimiter, "check" | "refund">,
 ) {
-  await requireParticipant(db, userId, conversationId);
-  if (!limiter.check(userId).allowed) {
-    throw new TRPCError({
-      code: "TOO_MANY_REQUESTS",
-      message: "Too many messages. Please try again later.",
-    });
-  }
-  let message: Prisma.MessageGetPayload<{ select: typeof messageSelect }>;
+  let reserved = false;
   try {
-    message = await db.$transaction(async (tx) => {
-      const saved = await tx.message.create({
-        data: {
-          conversation: {
-            connect: { id: conversationId, ...participantFilter(userId) },
-          },
-          sender: { connect: { id: userId } },
-          body,
-        },
+    return await db.$transaction(async (tx) => {
+      const { advertiserId } = await lockParticipantConversation(
+        tx,
+        userId,
+        conversationId,
+      );
+      if (!limiter.check(userId).allowed) {
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message: "Too many messages. Please try again later.",
+        });
+      }
+      reserved = true;
+      const pending = await tx.message.findFirst({
+        where: { conversationId, senderId: userId, readAt: null },
+        select: { id: true },
+      });
+      const message = await tx.message.create({
+        data: { conversationId, senderId: userId, body },
         select: messageSelect,
       });
-      await advanceLastMessageAt(tx, conversationId, saved.createdAt);
-      return saved;
+      await advanceLastMessageAt(tx, conversationId, message.createdAt);
+      if (pending) return { message, notification: null };
+
+      const recipient =
+        advertiserId === userId ? "interestedUser" : "advertiser";
+      const emailOnly = { select: { email: true } } as const;
+      const conversation = await tx.conversation.findUniqueOrThrow({
+        where: { id: conversationId },
+        select: {
+          property: { select: { title: true } },
+          advertiser: recipient === "advertiser" && emailOnly,
+          interestedUser: recipient === "interestedUser" && emailOnly,
+        },
+      });
+      const to = conversation[recipient].email;
+      return {
+        message,
+        notification: to
+          ? { to, listingTitle: conversation.property.title }
+          : null,
+      };
     });
   } catch (error) {
-    limiter.refund(userId);
+    if (reserved) limiter.refund(userId);
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
       (error.code === "P2025" || error.code === "P2003")
@@ -246,6 +273,4 @@ export async function replyToConversation(
     }
     throw error;
   }
-  // US-23: notify the recipient here, after the transaction commits.
-  return message;
 }
