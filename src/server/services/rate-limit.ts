@@ -217,7 +217,7 @@ export function getClientIp(
 }
 
 /**
- * Messages to advertisers (`conversation.start`, US-21) allowed per user per window. Each one
+ * Only `conversation.start` counts against this quota, including repeat contacts. Each call
  * sends an email, so this stops one account from spamming advertisers through dovivo. 20 an hour
  * is far more than a buyer asking about homes needs.
  */
@@ -242,3 +242,10 @@ export const forgotPasswordLimiters = {
     windowMs: FIFTEEN_MINUTES_MS,
   }),
 };
+
+/** Replies across a user's chats have a separate quota from email-triggering contacts. */
+export const REPLIES_PER_USER_LIMIT = 120;
+export const replyRateLimiter = createRateLimiter({
+  limit: REPLIES_PER_USER_LIMIT,
+  windowMs: MESSAGES_WINDOW_MS,
+});
