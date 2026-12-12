@@ -22,7 +22,7 @@ import { type RateLimiter } from "~/server/services/rate-limit";
  */
 
 type TransactionDb = {
-  conversation: Pick<AppPrismaClient["conversation"], "upsert">;
+  conversation: Pick<AppPrismaClient["conversation"], "upsert" | "updateMany">;
   message: Pick<AppPrismaClient["message"], "create">;
 };
 
@@ -44,6 +44,21 @@ export type StartConversationResult = {
   conversationId: string;
   message: { id: string; body: string; createdAt: Date };
 };
+
+/** Compare at write time: another send may already have committed a newer message. */
+export function advanceLastMessageAt(
+  tx: { conversation: Pick<AppPrismaClient["conversation"], "updateMany"> },
+  id: string,
+  createdAt: Date,
+) {
+  return tx.conversation.updateMany({
+    where: {
+      id,
+      OR: [{ lastMessageAt: null }, { lastMessageAt: { lt: createdAt } }],
+    },
+    data: { lastMessageAt: createdAt },
+  });
+}
 
 /**
  * Sends a message to the advertiser of a listing (`conversation.start`):
@@ -108,9 +123,8 @@ export async function startConversation(
           // Must be the listing's owner: the composite foreign key to Property(id, ownerId)
           // rejects anything else.
           advertiserId: advertiser.id,
-          lastMessageAt: sentAt,
         },
-        update: { lastMessageAt: sentAt },
+        update: { updatedAt: sentAt },
         select: { id: true },
       });
       const message = await tx.message.create({
@@ -122,6 +136,7 @@ export async function startConversation(
         },
         select: { id: true, body: true, createdAt: true },
       });
+      await advanceLastMessageAt(tx, conversation.id, message.createdAt);
       return { conversationId: conversation.id, message };
     });
   } catch (error) {
