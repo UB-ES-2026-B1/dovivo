@@ -47,3 +47,13 @@ export const signInSchema = z.object({
 
 export type SignUpInput = z.infer<typeof signUpSchema>;
 export type SignInInput = z.infer<typeof signInSchema>;
+
+export const forgotPasswordSchema = signUpSchema.pick({ email: true });
+export const resetPasswordSchema = signUpSchema
+  .pick({ password: true })
+  .extend({
+    token: z.string().min(1).max(256),
+  });
+
+export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;

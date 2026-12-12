@@ -87,6 +87,21 @@ describe("createRateLimiter", () => {
     expect(limiter.check("a").allowed).toBe(true);
   });
 
+  it("resetKey() starts a fresh window for just that key", () => {
+    const limiter = createRateLimiter({ limit: 2, windowMs: 60_000 });
+    for (const key of ["a", "b"]) {
+      limiter.check(key);
+      limiter.check(key);
+      expect(limiter.check(key).allowed).toBe(false);
+    }
+
+    limiter.resetKey("a");
+    expect(limiter.check("b").allowed).toBe(false);
+    expect(limiter.check("a").allowed).toBe(true);
+    expect(limiter.check("a").allowed).toBe(true);
+    expect(limiter.check("a").allowed).toBe(false);
+  });
+
   it("refund() hands back one call in the current window", () => {
     const limiter = createRateLimiter({ limit: 1, windowMs: 1000 });
 
