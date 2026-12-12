@@ -1,7 +1,6 @@
-// US-19 Gestionar mis anuncios  (rutas a confirmar; la historia es de Sprint 3)
+// US-19 Manage my listings
 import {
   ROUTES,
-  T,
   test,
   expect,
   publishListing,
@@ -16,10 +15,7 @@ test.describe("US-19 Gestionar mis anuncios", () => {
     const { listing } = await publishListing(page);
     await page.goto(ROUTES.myListings);
     await expect(
-      page
-        .getByText(listing.description)
-        .or(page.getByText(listing.address))
-        .first(),
+      page.getByRole("link", { name: listing.title, exact: true }),
     ).toBeVisible();
   });
 
@@ -27,15 +23,12 @@ test.describe("US-19 Gestionar mis anuncios", () => {
     const { id } = await publishListing(page);
     await page.goto(ROUTES.editListing(id));
     const nueva = `Descripción editada ${Date.now()}`;
-    await page
-      .getByLabel(/(description|descripci)/i)
-      .first()
-      .fill(nueva);
-    await page
-      .getByLabel(/(price|preu|precio)/i)
-      .first()
-      .fill("1111");
-    await page.getByRole("button", { name: T.save }).click();
+    await page.getByLabel(/^description/i).fill(nueva);
+    await page.getByLabel(/^price/i).fill("1111");
+    await page.getByRole("button", { name: /save changes/i }).click();
+    // La página de edición también está bajo /my-listings: se espera a la lista con el aviso.
+    await page.waitForURL(/\/my-listings\?/);
+    await expect(page.getByRole("status")).toBeVisible();
     await page.goto(`/properties/${id}`);
     await expectShows(page, nueva);
   });
@@ -45,26 +38,33 @@ test.describe("US-19 Gestionar mis anuncios", () => {
   }) => {
     const { id, listing } = await publishListing(page);
     await page.goto(ROUTES.myListings);
-
-    // Cancelar no elimina (confirmación nativa o modal)
-    page.once("dialog", (d) => d.dismiss());
-    await page.getByRole("button", { name: T.remove }).first().click();
-    const cancelar = page.getByRole("button", {
-      name: /(cancel|cancel·lar|cancelar)/i,
+    const dialog = page.getByRole("dialog");
+    const deleteLink = page.getByRole("link", {
+      name: `Delete "${listing.title}"`,
     });
-    if (await cancelar.count()) await cancelar.first().click();
-    await page.goto(`/properties/${id}`);
-    await expect(page.getByText(listing.description).first()).toBeVisible();
+
+    // Cancelar no elimina
+    await deleteLink.click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(
+      page.getByRole("link", { name: listing.title, exact: true }),
+    ).toBeVisible();
 
     // Confirmar sí elimina
-    await page.goto(ROUTES.myListings);
-    page.once("dialog", (d) => d.accept());
-    await page.getByRole("button", { name: T.remove }).first().click();
-    const confirmar = page.getByRole("button", { name: T.confirm });
-    if (await confirmar.count()) await confirmar.first().click();
+    await deleteLink.click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Delete listing" }).click();
+    await expect(
+      page.getByRole("link", { name: listing.title, exact: true }),
+    ).toHaveCount(0);
 
-    const res = await page.goto(`/properties/${id}`);
-    expect(res?.status()).toBe(404); // TC-033: anuncio eliminado => 404 amigable
+    // La ficha ya no existe (con loading.tsx el HTTP es 200, como en TC-032)
+    await page.goto(`/properties/${id}`);
+    await expect(
+      page.getByRole("heading", { name: /couldn.t find this home/i }),
+    ).toBeVisible();
     await page.goto(listing.operation === "RENT" ? ROUTES.rent : ROUTES.buy);
     await expect(page.locator(`a[href="/properties/${id}"]`)).toHaveCount(0);
   });
@@ -75,14 +75,19 @@ test.describe("US-19 Gestionar mis anuncios", () => {
   }) => {
     const { id } = await publishListing(page); // anuncio del usuario A
     const b = await newSession(browser); // usuario B
-    const res = await b.page.goto(ROUTES.editListing(id));
-    const sinAcceso =
-      [401, 403, 404].includes(res?.status() ?? 0) ||
-      b.page.url().includes("login") ||
-      (await b.page.getByRole("button", { name: T.save }).count()) === 0;
-    expect(sinAcceso, "el usuario B no debe poder editar el anuncio de A").toBe(
-      true,
-    );
-    await b.context.close();
+    await b.page.goto(ROUTES.editListing(id));
+    // Espera a que cargue algo (not-found, login o aviso) antes de comprobar que falta el formulario.
+    await expect(b.page.locator("h1")).toBeVisible();
+    // B no debe ver el formulario de edición del anuncio de A (la página se renderiza en el servidor).
+    await expect(b.page.getByLabel(/^title/i)).toHaveCount(0);
+    await expect(
+      b.page.getByRole("button", { name: /save changes/i }),
+    ).toHaveCount(0);
+
+    // Ni el de borrado.
+    await b.page.goto(`/my-listings/${id}/delete`);
+    await expect(
+      b.page.getByRole("button", { name: "Delete listing" }),
+    ).toHaveCount(0);
   });
 });

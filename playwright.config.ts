@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 // Specs de historias aún sin implementar. Quita cada uno al cerrar su sprint.
 
 // E2E_ALL=1 los ejecuta todos.
-const PENDING = ["search", "publish", "contact", "favourites", "my-listings"];
+const PENDING: string[] = [];
 const CI = !!process.env.CI;
 
 export default defineConfig({

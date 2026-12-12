@@ -55,9 +55,9 @@ export const ROUTES = {
   login: "/login",
   publish: "/publish",
   profile: "/profile",
-  myListings: "/my-properties",
+  myListings: "/my-listings",
   favourites: "/favourites",
-  editListing: (id: string) => `/properties/${id}/edit`,
+  editListing: (id: string) => `/my-listings/${id}/edit`,
   health: "/api/health",
 };
 
@@ -150,10 +150,16 @@ export async function choose(page: Page, group: RegExp, option: RegExp) {
     (await control.count()) > 0 &&
     (await control.evaluate((e) => e.tagName)) === "SELECT"
   ) {
-    const texts = await control.locator("option").allTextContents();
-    const match = texts.find((t) => option.test(t));
+    const options = await control.locator("option").evaluateAll((els) =>
+      els.map((e) => ({
+        label: e.textContent?.trim() ?? "",
+        value: (e as HTMLOptionElement).value,
+      })),
+    );
+    // Se salta la opción de relleno («Sale or rent», «Choose a type»): tiene value vacío.
+    const match = options.find((o) => o.value !== "" && option.test(o.label));
     if (!match) throw new Error(`No hay opción ${option} en ${group}`);
-    await control.selectOption({ label: match });
+    await control.selectOption({ value: match.value });
     return;
   }
   const radio = page.getByRole("radio", { name: option }).first();
@@ -170,6 +176,9 @@ export type Listing = {
   bathrooms: string;
   address: string;
   description: string;
+  title: string;
+  city: string;
+  province: string;
 };
 
 export function newListing(over: Partial<Listing> = {}): Listing {
@@ -177,11 +186,14 @@ export function newListing(over: Partial<Listing> = {}): Listing {
   return {
     operation: "RENT",
     type: /(apartment|piso|apartament|flat)/i,
+    title: `Piso de prueba QA ${id}`,
     price: "950",
     area: "70",
     rooms: "2",
     bathrooms: "1",
-    address: `Carrer QA ${id}, Barcelona`,
+    address: `Carrer QA ${id}`,
+    city: "Barcelona",
+    province: "Barcelona",
     description: `Anuncio de prueba QA ${id}`,
     ...over,
   };
@@ -194,6 +206,9 @@ const FIELD = {
   bathrooms: /(bath|baños|banys)/i,
   address: /(address|direcci|adre[cç]a|location|ubicaci)/i,
   description: /(description|descripci)/i,
+  title: /(title|títol|título)/i,
+  city: /(city|ciutat|ciudad)/i,
+  province: /(province|província|provincia)/i,
 } as const;
 
 /** Rellena el formulario de /publish. `skip` deja un campo sin rellenar (para probar obligatorios). */
@@ -222,23 +237,30 @@ export async function fillListing(
   }
 }
 
+/** Step 1 of the publish flow: creates the draft and goes to the photos step. */
 export const submitPublish = (page: Page) =>
-  page.getByRole("button", { name: T.publish }).last().click();
+  page.getByRole("button", { name: /continue to photos/i }).click();
 
-/** Publica un anuncio y devuelve el id leído de la URL de la ficha (/properties/<id>). */
+/** Publishes a listing end to end and returns its id. */
 export async function publishListing(page: Page, over: Partial<Listing> = {}) {
   const listing = newListing(over);
   await page.goto(ROUTES.publish);
   await fillListing(page, listing);
   await submitPublish(page);
-  await page.waitForURL(/\/properties\/[^/]+/, { timeout: 20_000 });
+  await page.waitForURL(/\/publish\/[^/]+\/photos$/);
   const id = new URL(page.url()).pathname.split("/")[2]!;
+  await page.getByRole("button", { name: /publish listing/i }).click();
+  await page.waitForURL(new RegExp(`/properties/${id}$`));
   return { listing, id };
 }
 
 /** Ficheros de prueba en memoria (no hace falta tener imágenes en disco). */
 const PNG_1PX = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+const JPEG_1PX = Buffer.from(
+  "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=",
   "base64",
 );
 export const files = {
@@ -250,10 +272,7 @@ export const files = {
   jpg: (name = "foto.jpg") => ({
     name,
     mimeType: "image/jpeg",
-    buffer: Buffer.concat([
-      Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
-      Buffer.alloc(2000),
-    ]),
+    buffer: JPEG_1PX,
   }),
   bigJpg: (bytes = 5 * 1024 * 1024 + 1) => ({
     name: "grande.jpg",

@@ -4,11 +4,11 @@ import { test, expect, type Page } from "@playwright/test";
 import { ROUTES, cards, T } from "./helpers";
 
 const FILTER = {
-  minPrice: /(min.*(price|preu|precio)|(price|preu|precio).*min|desde|from)/i,
-  maxPrice: /(max.*(price|preu|precio)|(price|preu|precio).*max|hasta|to\b)/i,
-  rooms: /(rooms|bedrooms|habitaci)/i,
-  area: /(m²|m2|area|superf)/i,
-  location: /(location|ubicaci|ciudad|city|barrio|barri|ciutat)/i,
+  minPrice: /^min price/i,
+  maxPrice: /^max price/i,
+  rooms: /^bedrooms/i,
+  area: /^min area/i,
+  location: /^city$/i,
 };
 
 const amount = (s: string) =>
@@ -42,8 +42,10 @@ test.describe("US-10 Búsqueda con filtros", () => {
   test("TC-038 filtro de precio mínimo y máximo", async ({ page }) => {
     await setFilter(page, FILTER.minPrice, "100000");
     await setFilter(page, FILTER.maxPrice, "300000");
-    const n = await cards(page).count();
-    expect(n).toBeGreaterThan(0);
+    await expect(page).toHaveURL(/maxPrice=300000/);
+    // La URL cambia antes de que lleguen los resultados: espera a que aparezca alguna tarjeta.
+    await expect(cards(page).first()).toBeVisible();
+    await expect(page.getByText(/\d[\d,]* results?/i).first()).toBeVisible();
     for (const price of await cards(page).evaluateAll((els) =>
       els.map((e) => (e as HTMLElement).innerText),
     )) {

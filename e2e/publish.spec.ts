@@ -29,11 +29,11 @@ test.describe("US-17 Publicar anuncio", () => {
   });
 
   const obligatorios = [
+    "title",
     "price",
-    "area",
-    "rooms",
-    "bathrooms",
     "address",
+    "city",
+    "province",
     "description",
   ] as const;
   for (const campo of obligatorios) {
@@ -43,10 +43,8 @@ test.describe("US-17 Publicar anuncio", () => {
       await page.goto(ROUTES.publish);
       await fillListing(page, newListing(), campo);
       await submitPublish(page);
-      await expect(page).toHaveURL(new RegExp(ROUTES.publish));
-      await expect(
-        page.getByRole("alert").or(page.locator(":invalid")).first(),
-      ).toBeVisible();
+      await expect(page.locator('[aria-invalid="true"]').first()).toBeVisible();
+      await expect(page).toHaveURL(/\/publish(\?.*)?$/);
     });
   }
 
@@ -60,7 +58,7 @@ test.describe("US-17 Publicar anuncio", () => {
       await page.goto(ROUTES.publish);
       await fillListing(page, newListing(cambio));
       await submitPublish(page);
-      await expect(page).toHaveURL(new RegExp(ROUTES.publish));
+      await expect(page.locator('[aria-invalid="true"]').first()).toBeVisible();
     });
   }
 
@@ -101,7 +99,14 @@ test.describe("US-18 Subir fotos", () => {
   const fileInput = (page: Page) => page.locator('input[type="file"]').first();
 
   test.beforeEach(async ({ page }) => {
+    test.skip(
+      !!process.env.CI,
+      "Requiere almacenamiento S3 (RustFS), no disponible en CI",
+    );
     await page.goto(ROUTES.publish);
+    await fillListing(page, newListing());
+    await submitPublish(page);
+    await page.waitForURL(/\/publish\/[^/]+\/photos$/);
   });
 
   test("TC-056 se pueden subir una foto JPG y una PNG válidas", async ({
@@ -132,7 +137,13 @@ test.describe("US-18 Subir fotos", () => {
 
   test("TC-059 foto de exactamente 5 MB se acepta", async ({ page }) => {
     await fileInput(page).setInputFiles(files.bigJpg(5 * 1024 * 1024));
-    await expect(page.getByText(T.tooBig)).toHaveCount(0);
+    // Con exactamente 5 MB no debe haber error de subida.
+    await expect(page.getByRole("button", { name: /try again/i })).toHaveCount(
+      0,
+    );
+    await expect(page.getByRole("list", { name: "Uploads" })).toContainText(
+      "grande.jpg",
+    );
   });
 
   for (const [nombre, f] of [
@@ -154,8 +165,13 @@ test.describe("US-18 Subir fotos", () => {
       files.png("a.png"),
       files.png("b.png"),
     ]);
-    await page.getByRole("button", { name: T.cover }).nth(1).click();
-    await expect(page.getByText(T.cover).first()).toBeVisible();
+    // La primera foto ya es la portada; se convierte la segunda.
+    await page.getByRole("button", { name: "Make photo 2 the cover" }).click();
+    const gallery = page.getByRole("region", { name: "Your gallery" });
+    await expect(gallery.getByRole("listitem").nth(1)).toContainText("Cover");
+    await expect(gallery.getByRole("listitem").first()).not.toContainText(
+      "Cover",
+    );
   });
 
   test("TC-062 eliminar una foto", async ({ page }) => {
@@ -163,8 +179,11 @@ test.describe("US-18 Subir fotos", () => {
       files.png("a.png"),
       files.png("b.png"),
     ]);
-    await page.getByRole("button", { name: T.remove }).first().click();
-    await expect(page.locator("main img")).toHaveCount(1);
+    await page.getByRole("button", { name: "Delete photo 1" }).click();
+    // La app pide confirmación en la propia fila: «Delete? Yes, delete / Cancel».
+    await page.getByRole("button", { name: "Yes, delete" }).click();
+    const gallery = page.getByRole("region", { name: "Your gallery" });
+    await expect(gallery.getByRole("listitem")).toHaveCount(1);
   });
 
   test.fixme("TC-063 las fotos se sirven optimizadas", async () => {
