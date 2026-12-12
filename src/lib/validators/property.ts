@@ -32,6 +32,16 @@ export const propertyIdSchema = z.object({
   id: z.string().trim().min(1).max(50),
 });
 
+export const settableListingStatusSchema = z.enum([
+  "PUBLISHED",
+  "RESERVED",
+  "CLOSED",
+]);
+export const setPropertyStatusSchema = propertyIdSchema.extend({
+  status: settableListingStatusSchema,
+});
+export type SetPropertyStatusInput = z.infer<typeof setPropertyStatusSchema>;
+
 /** Largest value of a Postgres `integer` column. Bigger numbers would fail in the database. */
 export const DB_INT_MAX = 2_147_483_647;
 
