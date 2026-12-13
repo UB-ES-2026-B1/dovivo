@@ -9,6 +9,7 @@ import {
   myListingStatusLabel,
   myListingStatusTone,
   readListingId,
+  saveChangesLabel,
 } from "./my-listings";
 
 describe("myListingStatusLabel", () => {
@@ -96,5 +97,28 @@ describe("readListingId", () => {
     expect(readListingId(form())).toBeNull();
     expect(readListingId(form("  "))).toBeNull();
     expect(readListingId(form("x".repeat(51)))).toBeNull();
+  });
+});
+
+describe("saveChangesLabel", () => {
+  it("says to wait while the photos are busy, so saving doesn't cut an upload", () => {
+    expect(saveChangesLabel({ saving: false, photosBusy: true })).toBe(
+      "Wait for the photos to finish",
+    );
+  });
+
+  it("says it is saving, even if photos started meanwhile", () => {
+    expect(saveChangesLabel({ saving: true, photosBusy: false })).toBe(
+      "Saving…",
+    );
+    expect(saveChangesLabel({ saving: true, photosBusy: true })).toBe(
+      "Saving…",
+    );
+  });
+
+  it("is the normal label otherwise", () => {
+    expect(saveChangesLabel({ saving: false, photosBusy: false })).toBe(
+      "Save changes",
+    );
   });
 });

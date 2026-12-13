@@ -53,6 +53,7 @@ export function PhotosStep({
   propertyId,
   initialPhotos,
   showPublish = true,
+  onBusyChange,
 }: {
   propertyId: string;
   initialPhotos: GalleryPhoto[];
@@ -61,6 +62,11 @@ export function PhotosStep({
    * listing may already be published and each photo change is saved on its own.
    */
   showPublish?: boolean;
+  /**
+   * Told when photos start or stop uploading or saving a gallery change. The edit page (US-19.F2)
+   * uses it to hold "Save changes", whose redirect would cut an upload halfway.
+   */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [photos, setPhotos] = useState(initialPhotos);
   const [uploads, setUploads] = useState<PendingUpload[]>([]);
@@ -91,6 +97,7 @@ export function PhotosStep({
   // Failed uploads keep their place until retried or removed, so a retry never exceeds 15.
   const slotsLeft = photoSlotsLeft(photos.length, uploads.length);
   const busy = uploading > 0 || galleryBusy;
+  useEffect(() => onBusyChange?.(busy), [busy, onBusyChange]);
 
   function removeUpload(id: string) {
     setUploads((current) => {

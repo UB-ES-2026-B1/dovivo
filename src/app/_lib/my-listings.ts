@@ -6,7 +6,7 @@ type ListingType = "SALE" | "RENT";
 /** "My listings" page (US-19.F1). */
 export const MY_LISTINGS_PATH = "/my-listings";
 
-/** Status badge on "My listings" (US-19: "veig el llistat dels meus anuncis amb el seu estat"). */
+/** Status badge on "My listings" (US-19: "I see the list of my listings with their status"). */
 export function myListingStatusLabel(
   status: ListingStatus,
   listingType: ListingType,
@@ -60,6 +60,22 @@ export function myListingDates({
   return publishedAt
     ? `Published ${formatListingDate(publishedAt)} · ${updated}`
     : `Not published yet · ${updated}`;
+}
+
+/**
+ * The submit button of the edit form (US-19.F2). It waits while photos are uploading: saving
+ * leaves the page, which would cut the upload and lose the photo.
+ */
+export function saveChangesLabel({
+  saving,
+  photosBusy,
+}: {
+  saving: boolean;
+  photosBusy: boolean;
+}): string {
+  if (saving) return "Saving…";
+  if (photosBusy) return "Wait for the photos to finish";
+  return "Save changes";
 }
 
 /** Edit page of a listing (US-19.F2). */

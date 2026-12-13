@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useActionState, useEffect, useRef } from "react";
 
 import { PropertyFormFields } from "~/app/_components/property-form-fields";
-import { MY_LISTINGS_PATH } from "~/app/_lib/my-listings";
+import { MY_LISTINGS_PATH, saveChangesLabel } from "~/app/_lib/my-listings";
 import { type PropertyFormValues } from "~/app/_lib/property-form";
 import { updateListing } from "~/app/my-listings/actions";
 
@@ -12,14 +12,17 @@ import { updateListing } from "~/app/my-listings/actions";
  * Edit a listing (US-19.F2): the publish form (US-17) prefilled with the listing. The server
  * action validates it with the same schema, saves every field and goes back to "My listings"; on
  * error it answers with the values as typed and one message per field. Works without JavaScript
- * too (a plain POST to the same action).
+ * too (a plain POST to the same action). `photosBusy` holds "Save changes" while the photos below
+ * are uploading, as saving leaves the page and would cut the upload.
  */
 export function EditListingForm({
   propertyId,
   initialValues,
+  photosBusy = false,
 }: {
   propertyId: string;
   initialValues: PropertyFormValues;
+  photosBusy?: boolean;
 }) {
   const [state, formAction, isPending] = useActionState(updateListing, {
     values: initialValues,
@@ -67,10 +70,10 @@ export function EditListingForm({
       <div className="mt-6 flex flex-col gap-3 sm:flex-row">
         <button
           type="submit"
-          disabled={isPending}
+          disabled={isPending || photosBusy}
           className="rounded-full bg-emerald-700 px-6 py-3 font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
         >
-          {isPending ? "Saving…" : "Save changes"}
+          {saveChangesLabel({ saving: isPending, photosBusy })}
         </button>
         <Link
           href={MY_LISTINGS_PATH}

@@ -4,9 +4,8 @@ import { redirect } from "next/navigation";
 
 import { editListingHref, MY_LISTINGS_PATH } from "~/app/_lib/my-listings";
 import { toPropertyFormValues } from "~/app/_lib/property-form";
-import { EditListingForm } from "~/app/my-listings/[id]/edit/edit-listing-form";
+import { EditListing } from "~/app/my-listings/[id]/edit/edit-listing";
 import { getOwnListing } from "~/app/my-listings/own-listing";
-import { PhotosStep } from "~/app/publish/[id]/photos/photos-step";
 import { auth } from "~/server/auth";
 
 export const metadata: Metadata = { title: "Edit listing" };
@@ -52,28 +51,11 @@ export default async function EditListingPage({ params }: Props) {
         </p>
       )}
 
-      <EditListingForm
+      <EditListing
         propertyId={property.id}
         initialValues={toPropertyFormValues(property)}
+        initialPhotos={property.images}
       />
-
-      <section
-        aria-labelledby="edit-photos-heading"
-        className="mt-12 border-t border-slate-200 pt-8"
-      >
-        <h2 id="edit-photos-heading" className="sr-only">
-          Edit photos
-        </h2>
-        <p className="text-sm text-slate-600">
-          Photo changes are saved straight away, without pressing &quot;Save
-          changes&quot;.
-        </p>
-        <PhotosStep
-          propertyId={property.id}
-          initialPhotos={property.images}
-          showPublish={false}
-        />
-      </section>
     </main>
   );
 }

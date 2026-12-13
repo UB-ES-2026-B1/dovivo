@@ -11,6 +11,7 @@ import { env } from "~/env";
  */
 export type EmailMessage = {
   to: string;
+  replyTo?: string;
   subject: string;
   /** Plain-text version, for clients that don't show HTML. */
   text: string;
@@ -33,8 +34,8 @@ export function createSmtpEmailSender(
   from: string,
 ): EmailSender {
   return {
-    async send({ to, subject, text, html }) {
-      await transport.sendMail({ from, to, subject, text, html });
+    async send({ to, replyTo, subject, text, html }) {
+      await transport.sendMail({ from, to, replyTo, subject, text, html });
     },
   };
 }
