@@ -1,4 +1,5 @@
 import { authRouter } from "~/server/api/routers/auth";
+import { contactRouter } from "~/server/api/routers/contact";
 import { conversationRouter } from "~/server/api/routers/conversation";
 import { favouriteRouter } from "~/server/api/routers/favourite";
 import { propertyRouter } from "~/server/api/routers/property";
@@ -12,6 +13,7 @@ import { createCallerFactory, createTRPCRouter } from "~/server/api/trpc";
  */
 export const appRouter = createTRPCRouter({
   auth: authRouter,
+  contact: contactRouter,
   conversation: conversationRouter,
   favourite: favouriteRouter,
   property: propertyRouter,

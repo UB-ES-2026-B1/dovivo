@@ -10,12 +10,13 @@ import {
 import { validListing } from "./property.fixtures";
 
 describe("savedSearchFiltersSchema", () => {
-  it("keeps the search filters but drops pagination state", () => {
+  it("keeps the search filters but drops sort and pagination state", () => {
     const parsed = savedSearchFiltersSchema.parse({
       listingType: "RENT",
       city: "Barcelona",
       maxPriceCents: 150_000,
       limit: 20,
+      sort: "PRICE_ASC",
       cursor: "prop_1",
     });
 
@@ -28,6 +29,17 @@ describe("savedSearchFiltersSchema", () => {
 });
 
 describe("propertyFiltersSchema", () => {
+  it("defaults to NEWEST", () => {
+    expect(propertyFiltersSchema.parse({}).sort).toBe("NEWEST");
+  });
+
+  it.each(["NEWEST", "PRICE_ASC", "PRICE_DESC", "AREA_DESC"])(
+    "accepts %s",
+    (sort) => {
+      expect(propertyFiltersSchema.parse({ sort }).sort).toBe(sort);
+    },
+  );
+
   it.each([
     "minPriceCents",
     "maxPriceCents",

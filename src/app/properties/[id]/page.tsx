@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 
 import { FavouriteButton } from "~/app/_components/favourite-button";
+import { secondaryActionClass } from "~/app/_lib/action-styles";
 import {
   cardLocation,
   detailAmenities,
@@ -15,10 +16,7 @@ import {
   propertyTypeLabel,
 } from "~/app/_lib/listing-text";
 import { editListingHref } from "~/app/_lib/my-listings";
-import {
-  DeleteListingButton,
-  secondaryActionClass,
-} from "~/app/my-listings/delete-listing-button";
+import { DeleteListingButton } from "~/app/my-listings/delete-listing-button";
 import { AdvertiserCard } from "~/app/properties/[id]/advertiser-card";
 import { PhotoGallery } from "~/app/properties/[id]/photo-gallery";
 import { formatPrice } from "~/lib/format";

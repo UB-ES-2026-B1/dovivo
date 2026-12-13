@@ -1,6 +1,10 @@
 import { type Prisma } from "@prisma/client";
+import { TRPCError } from "@trpc/server";
 
-import { type PropertyFilters } from "~/lib/validators/property";
+import {
+  type ParsedPropertyFilters,
+  type PropertySort,
+} from "~/lib/validators/property";
 import { type AppPrismaClient } from "~/server/db-omit";
 import {
   type PropertyCard,
@@ -16,7 +20,10 @@ import { normalizeSearchText } from "~/lib/search-text";
 
 /** The slice of Prisma this function uses; tests pass a fake implementing only this. */
 export type PropertyListDb = {
-  property: Pick<AppPrismaClient["property"], "findMany" | "count">;
+  property: Pick<
+    AppPrismaClient["property"],
+    "findMany" | "findUnique" | "count"
+  >;
 };
 
 export type PropertyListPage = {
@@ -40,7 +47,10 @@ export function propertyListWhere({
   city,
   neighborhood,
   ...filters
-}: Omit<PropertyFilters, "limit" | "cursor">): Prisma.PropertyWhereInput {
+}: Omit<
+  ParsedPropertyFilters,
+  "limit" | "cursor" | "sort"
+>): Prisma.PropertyWhereInput {
   return {
     status: "PUBLISHED",
     deletedAt: null,
@@ -64,31 +74,109 @@ export function propertyListWhere({
   };
 }
 
-/** Newest first. `id` breaks ties so cursor pagination never repeats or skips a listing. */
-export const propertyListOrderBy = [
-  { publishedAt: "desc" },
-  { id: "desc" },
-] satisfies Prisma.PropertyOrderByWithRelationInput[];
+/** `id` makes each order unique, even among listings without an area. */
+export const propertyListOrderBy = {
+  NEWEST: [{ publishedAt: "desc" }, { id: "desc" }],
+  PRICE_ASC: [{ priceCents: "asc" }, { id: "asc" }],
+  PRICE_DESC: [{ priceCents: "desc" }, { id: "desc" }],
+  AREA_DESC: [{ areaM2: { sort: "desc", nulls: "last" } }, { id: "desc" }],
+} satisfies Record<PropertySort, Prisma.PropertyOrderByWithRelationInput[]>;
+
+type Cursor = NonNullable<ParsedPropertyFilters["cursor"]>;
+
+/** Inclusive boundary: the extra row was not sent on the previous page. */
+async function cursorBoundary(
+  db: PropertyListDb,
+  cursor: Cursor,
+): Promise<Prisma.PropertyWhereInput> {
+  const id = { lte: cursor.id };
+  switch (cursor.sort) {
+    case "NEWEST": {
+      let date = cursor.key;
+      if (date === undefined) {
+        // Pre-deploy cuids have no key. Only this compatibility path needs the original row.
+        const row = await db.property.findUnique({
+          where: { id: cursor.id },
+          select: { publishedAt: true },
+        });
+        if (!row) return { id: { in: [] } };
+        date = row.publishedAt;
+      }
+      // PostgreSQL's default for DESC is NULLS FIRST.
+      if (date === null)
+        return {
+          OR: [{ publishedAt: null, id }, { publishedAt: { not: null } }],
+        };
+      return { OR: [{ publishedAt: { lt: date } }, { publishedAt: date, id }] };
+    }
+    case "PRICE_ASC":
+      return {
+        OR: [
+          { priceCents: { gt: cursor.key } },
+          { priceCents: cursor.key, id: { gte: cursor.id } },
+        ],
+      };
+    case "PRICE_DESC":
+      return {
+        OR: [
+          { priceCents: { lt: cursor.key } },
+          { priceCents: cursor.key, id },
+        ],
+      };
+    case "AREA_DESC":
+      if (cursor.key === null) return { areaM2: null, id };
+      return {
+        OR: [
+          { areaM2: { lt: cursor.key } },
+          { areaM2: cursor.key, id },
+          { areaM2: null },
+        ],
+      };
+  }
+}
 
 export async function listPropertyCards(
   db: PropertyListDb,
-  { limit, cursor, ...filters }: PropertyFilters,
+  { limit, cursor, sort, ...filters }: ParsedPropertyFilters,
 ): Promise<PropertyListPage> {
+  if (cursor && cursor.sort !== sort) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "The cursor belongs to a different sort.",
+    });
+  }
   const where = propertyListWhere(filters);
   const [rows, total] = await Promise.all([
     db.property.findMany({
-      where,
-      select: propertyCardSelect,
-      orderBy: propertyListOrderBy,
+      where: cursor
+        ? { AND: [where, await cursorBoundary(db, cursor)] }
+        : where,
+      select: { ...propertyCardSelect, publishedAt: true },
+      orderBy: propertyListOrderBy[sort],
       // One extra row: if it comes back, it is the first listing of the next page (the cursor is
       // inclusive).
       take: limit + 1,
-      cursor: cursor ? { id: cursor } : undefined,
     }),
     // Same `where`, no cursor: the total of the whole search. "Load more" pages skip it.
     cursor ? undefined : db.property.count({ where }),
   ]);
 
-  const nextCursor = rows.length > limit ? rows.pop()?.id : undefined;
-  return { items: rows.map(toPropertyCard), nextCursor, total };
+  const extra = rows.length > limit ? rows.pop() : undefined;
+  let nextCursor: string | undefined;
+  if (extra) {
+    const key =
+      sort === "NEWEST"
+        ? extra.publishedAt?.toISOString()
+        : sort === "AREA_DESC"
+          ? extra.areaM2
+          : extra.priceCents;
+    nextCursor = `${sort}:${extra.id}:${key ?? "null"}`;
+  }
+  return {
+    items: rows.map(({ publishedAt: _publishedAt, ...card }) =>
+      toPropertyCard(card),
+    ),
+    nextCursor,
+    total,
+  };
 }
