@@ -327,7 +327,9 @@ been physically deleted, the legacy cursor has no position to recover and return
 
 `api.property.setStatus.useMutation()` takes `{ id, status }` and returns `{ id, status }`.
 Reuse `setPropertyStatusSchema`, `settableListingStatusSchema` and `SetPropertyStatusInput`
-from `~/lib/validators/property`. Only the signed-in owner can change a listing.
+from `~/lib/validators/property`. Only the signed-in owner can change a listing. To show only the
+actions that apply, use `nextListingStatuses(listing.status)` from the same file (it returns `[]` for a
+draft); `listingStatusSources` is the same table the server checks.
 
 | Current status | Allowed new status |
 | --- | --- |

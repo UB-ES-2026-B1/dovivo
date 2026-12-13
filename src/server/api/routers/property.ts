@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 
 import {
   createPropertySchema,
+  listingStatusSources,
   propertyFiltersSchema,
   propertyIdSchema,
   setPropertyStatusSchema,
@@ -23,16 +24,6 @@ import { listPropertyCards } from "~/server/services/property-list";
 import { myListingSelect, toMyListing } from "~/server/services/my-listings";
 import { propertySearchColumns } from "~/lib/search-text";
 import { type AppPrismaClient } from "~/server/db-omit";
-
-// Source states for each target. Excluding the target itself keeps retries from bumping updatedAt.
-const statusSources: Record<
-  SetPropertyStatusInput["status"],
-  SetPropertyStatusInput["status"][]
-> = {
-  PUBLISHED: ["RESERVED", "CLOSED"],
-  RESERVED: ["PUBLISHED"],
-  CLOSED: ["PUBLISHED", "RESERVED"],
-};
 
 /** Diagnose an owner-scoped update that matched no row. Only an already-applied status succeeds. */
 async function ownedListingError(
@@ -158,7 +149,7 @@ export const propertyRouter = createTRPCRouter({
           id,
           ownerId,
           deletedAt: null,
-          status: { in: statusSources[status] },
+          status: { in: [...listingStatusSources[status]] },
         },
         data: { status },
       });
