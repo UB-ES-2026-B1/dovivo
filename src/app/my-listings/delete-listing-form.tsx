@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect } from "react";
 
 import { deleteListing } from "~/app/my-listings/actions";
 import { initialDeleteListingState } from "~/app/my-listings/form-state";
@@ -14,18 +14,26 @@ import { initialDeleteListingState } from "~/app/my-listings/form-state";
 export function DeleteListingForm({
   propertyId,
   cancel,
+  onDeleted,
 }: {
   propertyId: string;
   cancel: React.ReactNode;
+  /** When set, the action doesn't redirect: this runs after the delete instead (the dialog). */
+  onDeleted?: () => void;
 }) {
   const [state, formAction, isPending] = useActionState(
     deleteListing,
     initialDeleteListingState,
   );
 
+  useEffect(() => {
+    if (state.deleted) onDeleted?.();
+  }, [state.deleted, onDeleted]);
+
   return (
     <form action={formAction}>
       <input type="hidden" name="propertyId" value={propertyId} />
+      {onDeleted && <input type="hidden" name="navigate" value="client" />}
       {state.error && (
         <p
           role="alert"
