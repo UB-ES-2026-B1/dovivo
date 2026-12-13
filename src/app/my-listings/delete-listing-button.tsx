@@ -1,9 +1,10 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useCallback, useId, useRef, useState } from "react";
 
 import { secondaryActionClass } from "~/app/_lib/action-styles";
-import { deleteListingHref } from "~/app/_lib/my-listings";
+import { deleteListingHref, MY_LISTINGS_PATH } from "~/app/_lib/my-listings";
 import {
   DeleteListingForm,
   DeleteListingWarning,
@@ -25,6 +26,13 @@ export function DeleteListingButton({
   const headingId = useId();
   // Changes on every open: the form below remounts, so an error from the last try is gone.
   const [openCount, setOpenCount] = useState(0);
+  const router = useRouter();
+  const onDeleted = useCallback(() => {
+    dialogRef.current?.close();
+    router.replace(`${MY_LISTINGS_PATH}?done=deleted`);
+    // What `refreshListingPages` does for the redirect: no cached page shows the listing any more.
+    router.refresh();
+  }, [router]);
 
   function open(event: React.MouseEvent<HTMLAnchorElement>) {
     // Let Ctrl/Cmd-click open the page in a new tab, as with any link.
@@ -59,6 +67,7 @@ export function DeleteListingButton({
           <DeleteListingForm
             key={openCount}
             propertyId={propertyId}
+            onDeleted={onDeleted}
             cancel={
               <button
                 type="button"

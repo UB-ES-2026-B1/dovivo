@@ -49,6 +49,13 @@ function deleteForm(propertyId = "prop_1"): FormData {
   return form;
 }
 
+/** The form inside the dialog on "My listings": the client navigates after the delete. */
+function dialogDeleteForm(propertyId = "prop_1"): FormData {
+  const form = deleteForm(propertyId);
+  form.set("navigate", "client");
+  return form;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -217,5 +224,81 @@ describe("deleteListing", () => {
     expect(state.error).toBe(
       "The listing couldn't be deleted. Please try again.",
     );
+  });
+
+  describe("from the dialog (navigate=client)", () => {
+    it("deletes and leaves the navigation and the refresh to the client", async () => {
+      remove.mockResolvedValue({ id: "prop_1" });
+
+      const state = await deleteListing(
+        initialDeleteListingState,
+        dialogDeleteForm(),
+      );
+
+      expect(state).toEqual({ deleted: true });
+      expect(remove).toHaveBeenCalledWith({ id: "prop_1" });
+      expect(redirect).not.toHaveBeenCalled();
+      expect(revalidatePath).not.toHaveBeenCalled();
+    });
+
+    it("treats a listing already deleted as done", async () => {
+      remove.mockRejectedValue(new TRPCError({ code: "NOT_FOUND" }));
+
+      const state = await deleteListing(
+        initialDeleteListingState,
+        dialogDeleteForm(),
+      );
+
+      expect(state).toEqual({ deleted: true });
+      expect(redirect).not.toHaveBeenCalled();
+      expect(revalidatePath).not.toHaveBeenCalled();
+    });
+
+    it("refuses someone else's listing", async () => {
+      remove.mockRejectedValue(new TRPCError({ code: "FORBIDDEN" }));
+
+      const state = await deleteListing(
+        initialDeleteListingState,
+        dialogDeleteForm(),
+      );
+
+      expect(state.error).toMatch(/isn't yours/);
+      expect(state.deleted).toBeUndefined();
+      expect(revalidatePath).not.toHaveBeenCalled();
+    });
+
+    it("calls nothing without a listing id", async () => {
+      const state = await deleteListing(
+        initialDeleteListingState,
+        dialogDeleteForm(" "),
+      );
+
+      expect(remove).not.toHaveBeenCalled();
+      expect(state.error).toMatch(/isn't yours/);
+      expect(state.deleted).toBeUndefined();
+    });
+
+    it("still sends a signed-out user to the login", async () => {
+      remove.mockRejectedValue(new TRPCError({ code: "UNAUTHORIZED" }));
+
+      await expect(
+        deleteListing(initialDeleteListingState, dialogDeleteForm()),
+      ).rejects.toThrow("REDIRECT /login?callbackUrl=%2Fmy-listings");
+    });
+
+    it("asks to try again when something else fails", async () => {
+      remove.mockRejectedValue(new Error("db down"));
+
+      const state = await deleteListing(
+        initialDeleteListingState,
+        dialogDeleteForm(),
+      );
+
+      expect(state.error).toBe(
+        "The listing couldn't be deleted. Please try again.",
+      );
+      expect(state.deleted).toBeUndefined();
+      expect(revalidatePath).not.toHaveBeenCalled();
+    });
   });
 });
