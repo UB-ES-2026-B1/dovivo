@@ -350,7 +350,8 @@ All four procedures require a session (`UNAUTHORIZED` otherwise). For the three 
   the newest messages and inbox. The first unread reply from a sender triggers an email to
   the other participant after the response, with the listing title, sender's name, a short
   preview and a link to `/chats/<conversationId>`. Further replies from that sender do not
-  trigger another email until `markRead` clears all their unread messages in this chat.
+  trigger another email until `markRead` clears all their unread messages in this chat, nor
+  while the recipient read one of them in the last 5 minutes (they have the chat open).
   A recipient without an email address is skipped. Email failures do not affect the reply.
 - `conversation.markRead({ conversationId, upToMessageId? })` → `{ count }`, the number newly marked.
   After displaying a page or poll result, pass the id of the newest message shown (from either

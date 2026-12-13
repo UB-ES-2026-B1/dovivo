@@ -212,6 +212,12 @@ export async function markConversationRead(
   });
 }
 
+/**
+ * A recipient who read one of the sender's messages this recently has the chat open (the chat page
+ * polls and marks messages read), so a reply doesn't need an email.
+ */
+export const RECENT_READ_MS = 5 * 60_000;
+
 export async function replyToConversation(
   db: AppPrismaClient,
   userId: string,
@@ -233,8 +239,17 @@ export async function replyToConversation(
         });
       }
       reserved = true;
-      const pending = await tx.message.findFirst({
-        where: { conversationId, senderId: userId, readAt: null },
+      // No email if the recipient is already aware: an earlier message of the sender is still
+      // unread (they got an email for it), or they read one in the last few minutes (chat open).
+      const aware = await tx.message.findFirst({
+        where: {
+          conversationId,
+          senderId: userId,
+          OR: [
+            { readAt: null },
+            { readAt: { gte: new Date(Date.now() - RECENT_READ_MS) } },
+          ],
+        },
         select: { id: true },
       });
       const message = await tx.message.create({
@@ -242,7 +257,7 @@ export async function replyToConversation(
         select: messageSelect,
       });
       await advanceLastMessageAt(tx, conversationId, message.createdAt);
-      if (pending) return { message, notification: null };
+      if (aware) return { message, notification: null };
 
       const recipient =
         advertiserId === userId ? "interestedUser" : "advertiser";

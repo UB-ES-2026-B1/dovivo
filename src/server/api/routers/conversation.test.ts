@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createCaller } from "~/server/api/root";
 import { getEmailSender, type EmailSender } from "~/server/services/email";
+import { RECENT_READ_MS } from "~/server/services/chat-inbox";
 import {
   messageRateLimiter,
   replyRateLimiter,
@@ -341,7 +342,11 @@ describe("reply notifications", () => {
         message,
       );
       expect(tx.message.findFirst).toHaveBeenCalledWith({
-        where: { ...chat, senderId, readAt: null },
+        where: {
+          ...chat,
+          senderId,
+          OR: [{ readAt: null }, { readAt: { gte: expect.any(Date) as Date } }],
+        },
         select: { id: true },
       });
       expect(tx.conversation.findUniqueOrThrow).toHaveBeenCalledWith({
@@ -369,36 +374,56 @@ describe("reply notifications", () => {
     },
   );
 
-  it("suppresses further replies until markRead clears the sender's pending messages", async () => {
-    let unread = 0;
-    tx.message.findFirst.mockImplementation(() =>
-      unread > 0 ? { id: "pending" } : null,
-    );
-    tx.message.create.mockImplementation(() => {
-      unread++;
-      return saved;
-    });
-    tx.message.updateMany.mockImplementation(
-      ({ where }: { where: unknown }) => {
-        expect(where).toEqual({
-          ...chat,
-          senderId: saved.senderId,
-          readAt: null,
-        });
-        const count = unread;
-        unread = 0;
-        return { count };
-      },
-    );
-    const sender = makeCaller();
-    await sender.reply(reply);
-    await sender.reply(reply);
-    expect(afterResponse).toHaveBeenCalledOnce();
-    expect(await makeCaller(session("owner_1")).markRead(chat)).toEqual({
-      count: 2,
-    });
-    await sender.reply(reply);
-    expect(afterResponse).toHaveBeenCalledTimes(2);
+  it("emails again only once the recipient has read everything and left the chat", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // The sender's messages in this chat, with when the recipient read them.
+      const sent: { readAt: Date | null }[] = [];
+      type ReadFilter = { readAt: null } | { readAt: { gte: Date } };
+      tx.message.findFirst.mockImplementation(
+        ({ where }: { where: { OR: ReadFilter[] } }) => {
+          const [, recent] = where.OR as [unknown, { readAt: { gte: Date } }];
+          const aware = sent.some(
+            ({ readAt }) => readAt === null || readAt >= recent.readAt.gte,
+          );
+          return aware ? { id: "aware" } : null;
+        },
+      );
+      tx.message.create.mockImplementation(() => {
+        sent.push({ readAt: null });
+        return saved;
+      });
+      tx.message.updateMany.mockImplementation(
+        ({ where }: { where: unknown }) => {
+          expect(where).toEqual({
+            ...chat,
+            senderId: saved.senderId,
+            readAt: null,
+          });
+          const unread = sent.filter(({ readAt }) => readAt === null);
+          for (const message of unread) message.readAt = new Date();
+          return { count: unread.length };
+        },
+      );
+      const sender = makeCaller();
+      const recipient = makeCaller(session("owner_1"));
+
+      await sender.reply(reply); // nothing pending: email
+      await sender.reply(reply); // the first one is still unread: no email
+      expect(afterResponse).toHaveBeenCalledOnce();
+
+      expect(await recipient.markRead(chat)).toEqual({ count: 2 });
+      vi.advanceTimersByTime(60_000);
+      await sender.reply(reply); // read a minute ago, the chat is open: no email
+      expect(afterResponse).toHaveBeenCalledOnce();
+
+      await recipient.markRead(chat);
+      vi.advanceTimersByTime(RECENT_READ_MS + 1);
+      await sender.reply(reply); // everything read and nothing for 5 minutes: email
+      expect(afterResponse).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("silently skips a recipient without an email address", async () => {
