@@ -104,6 +104,24 @@ describe("contactFailure", () => {
     });
   });
 
+  it("says the listing no longer accepts messages once it is sold or rented", () => {
+    expect(
+      contactFailure(
+        trpcError(
+          "CONFLICT",
+          "This listing is closed and no longer accepts new contacts.",
+        ),
+      ),
+    ).toEqual({
+      kind: "form",
+      message: "This listing is closed and no longer accepts new contacts.",
+    });
+    expect(contactFailure(trpcError("CONFLICT"))).toEqual({
+      kind: "form",
+      message: "This listing no longer accepts new messages.",
+    });
+  });
+
   it("shows a general error for server and network errors", () => {
     expect(
       contactFailure(trpcError("INTERNAL_SERVER_ERROR", "db down")),

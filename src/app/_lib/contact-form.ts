@@ -76,6 +76,15 @@ export function contactFailure(error: unknown): ContactFailure {
         kind: "form",
         message: "This listing isn't available any more.",
       };
+    case "CONFLICT":
+      // Sold or rented while the page was open (US-20).
+      return {
+        kind: "form",
+        message: serverMessage(
+          shape,
+          "This listing no longer accepts new messages.",
+        ),
+      };
     case "TOO_MANY_REQUESTS":
       return {
         kind: "form",

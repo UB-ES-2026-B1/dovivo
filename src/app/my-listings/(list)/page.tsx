@@ -13,6 +13,7 @@ import {
   myListingStatusTone,
 } from "~/app/_lib/my-listings";
 import { DeleteListingButton } from "~/app/my-listings/delete-listing-button";
+import { ListingStatusForm } from "~/app/my-listings/listing-status-form";
 import { formatPrice } from "~/lib/format";
 import { auth } from "~/server/auth";
 import { api } from "~/trpc/server";
@@ -31,8 +32,11 @@ const TONE_CLASS = {
 
 /**
  * "My listings" (US-19.F1): every listing of the signed-in user, drafts included, last edited
- * first, with its status and the actions to view, edit and delete it. Private: without a session
- * it goes to the login and comes back here. After an edit or a delete, `?done=` says it worked.
+ * first, with its status and the actions to view, edit and delete it, and to mark it as reserved,
+ * sold or rented (US-20.F1). Private: without a session it goes to the login and comes back here.
+ * After an edit or a delete, `?done=` says it worked; a status change says so under its buttons.
+ * No `loading.tsx`: its `<Suspense>` left the status buttons stuck on "Saving…" (the action's
+ * re-render never committed) and kept this page on the skeleton without JavaScript.
  */
 export default async function MyListingsPage({ searchParams }: Props) {
   const session = await auth();
@@ -174,6 +178,12 @@ function MyListingRow({ listing }: { listing: MyListing }) {
           </Link>
           <DeleteListingButton propertyId={listing.id} title={listing.title} />
         </div>
+        <ListingStatusForm
+          propertyId={listing.id}
+          title={listing.title}
+          status={listing.status}
+          listingType={listing.listingType}
+        />
       </div>
     </article>
   );

@@ -9,17 +9,21 @@ type Owner = RouterOutputs["property"]["byId"]["owner"];
 /**
  * Who publishes the listing and how to contact them (US-12.F2, US-21.F1). Only the name and
  * avatar are public; the contact details stay private. A signed-in visitor gets the message form;
- * without a session, Contact goes to the login and back here. The owner sees no form, as the API
- * refuses messages about your own listing.
+ * without a session, Contact goes to the login and back here. A sold or rented listing (`CLOSED`)
+ * shows neither, as `conversation.start` refuses it (US-20); a reserved one still accepts messages.
+ * The owner sees no form, as the API refuses messages about your own listing.
  */
 export function AdvertiserCard({
   owner,
   propertyId,
   viewerId,
+  closed,
 }: {
   owner: Owner;
   propertyId: string;
   viewerId: string | undefined;
+  /** Sold or rented (`status: "CLOSED"`): no new contacts. */
+  closed: boolean;
 }) {
   const name = owner.name?.trim() ?? "";
   const displayName = name || "Private advertiser";
@@ -62,6 +66,10 @@ export function AdvertiserCard({
       <div className="mt-4">
         {isOwner ? (
           <p className="text-sm text-slate-600">This is your listing.</p>
+        ) : closed ? (
+          <p className="text-sm text-slate-600">
+            This listing no longer accepts new messages.
+          </p>
         ) : viewerId ? (
           <ContactForm propertyId={propertyId} advertiserName={displayName} />
         ) : (
