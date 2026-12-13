@@ -105,6 +105,28 @@ describe("chronologicalMessages", () => {
       "m4",
     ]);
   });
+
+  it("keeps the newer page's copy of a repeated message", () => {
+    const pages = [
+      {
+        items: [
+          { id: "m2", readAt: "now" },
+          { id: "m3", readAt: null },
+        ],
+      },
+      {
+        items: [
+          { id: "m1", readAt: null },
+          { id: "m2", readAt: null },
+        ],
+      },
+    ];
+    expect(chronologicalMessages(pages)).toEqual([
+      { id: "m1", readAt: null },
+      { id: "m2", readAt: "now" },
+      { id: "m3", readAt: null },
+    ]);
+  });
 });
 
 describe("markReadBoundary", () => {

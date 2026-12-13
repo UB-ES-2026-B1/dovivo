@@ -70,21 +70,33 @@ export function ChatRoom({
   const utils = api.useUtils();
   const visible = useTabVisible();
 
-  const query = api.conversation.messages.useInfiniteQuery(
+  // Only the latest page is polled (ADR 0003). Polling the infinite query would ask again for
+  // every page loaded with "Load earlier messages" each time.
+  const latest = api.conversation.messages.useQuery(
     { conversationId },
     {
-      getNextPageParam: (lastPage) => lastPage.nextCursor,
-      initialData: { pages: [initialPage], pageParams: [undefined] },
+      initialData: initialPage,
       // Polling only while the tab is visible: React Query pauses it in the background.
       refetchInterval: CHAT_POLL_INTERVAL_MS,
       refetchOnWindowFocus: "always",
     },
   );
+  // Older pages: loaded on demand and not refetched, since old messages don't change much.
+  const query = api.conversation.messages.useInfiniteQuery(
+    { conversationId },
+    {
+      getNextPageParam: (lastPage) => lastPage.nextCursor,
+      initialData: { pages: [initialPage], pageParams: [undefined] },
+      staleTime: Infinity,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+    },
+  );
 
-  const pages = query.data.pages;
-  const conversation = pages[0]?.conversation ?? initialPage.conversation;
-  const messages = chronologicalMessages(pages);
-  const gone = query.error?.data?.code === "NOT_FOUND";
+  // The polled page goes first (newest), so its copy of a repeated message wins (e.g. "Seen").
+  const conversation = latest.data.conversation;
+  const messages = chronologicalMessages([latest.data, ...query.data.pages]);
+  const gone = latest.error?.data?.code === "NOT_FOUND";
 
   // --- Mark as read --------------------------------------------------------------------------
   const lastMarked = useRef<string | null>(null);
@@ -222,7 +234,7 @@ export function ChatRoom({
         disabled={gone}
         onSent={() => {
           nearBottom.current = true;
-          void utils.conversation.messages.invalidate({ conversationId });
+          void latest.refetch();
           void utils.conversation.list.invalidate();
         }}
       />
@@ -323,6 +335,7 @@ function ReplyForm({
     onSuccess: () => {
       setBody("");
       onSent();
+      // The field stays enabled while sending (readOnly), so it can take the focus here.
       textareaRef.current?.focus();
     },
     onError: (error) => {
@@ -358,6 +371,8 @@ function ReplyForm({
 
   return (
     <form
+      // Without JS, POST keeps the message out of the URL.
+      method="post"
       onSubmit={handleSubmit}
       noValidate
       aria-label="Reply"
@@ -378,7 +393,9 @@ function ReplyForm({
           setBody(event.target.value);
           if (fieldError) setFieldError(null);
         }}
-        disabled={busy || disabled}
+        // readOnly, not disabled, while sending: a disabled field can't take the focus back.
+        readOnly={busy}
+        disabled={disabled}
         placeholder="Write a message…"
         aria-invalid={!!fieldError}
         aria-describedby={fieldError ? `${errorId} ${counterId}` : counterId}

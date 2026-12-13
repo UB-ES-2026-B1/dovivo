@@ -132,21 +132,18 @@ type ChatMessage = { id: string; senderId: string; readAt: Date | null };
 /**
  * The messages of the loaded pages in reading order. `conversation.messages` gives the latest
  * page first, each page oldest first, so older pages go before. A message can be in two pages
- * while new ones arrive during polling: the first copy wins.
+ * while new ones arrive during polling: it stays where it's first seen, with the newer page's copy.
  */
 export function chronologicalMessages<T extends { id: string }>(
   pages: readonly { items: readonly T[] }[],
 ): T[] {
-  const seen = new Set<string>();
-  const messages: T[] = [];
+  // A message repeated across pages keeps its place but takes the copy from the newer page, which
+  // is the one refetched most recently (e.g. it now says "Seen").
+  const byId = new Map<string, T>();
   for (const page of [...pages].reverse()) {
-    for (const message of page.items) {
-      if (seen.has(message.id)) continue;
-      seen.add(message.id);
-      messages.push(message);
-    }
+    for (const message of page.items) byId.set(message.id, message);
   }
-  return messages;
+  return [...byId.values()];
 }
 
 /**
