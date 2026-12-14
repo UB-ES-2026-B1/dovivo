@@ -9,7 +9,11 @@ import {
   myListingStatusLabel,
   myListingStatusTone,
   readListingId,
+  readListingStatus,
+  readListingType,
   saveChangesLabel,
+  statusActions,
+  statusChangeDone,
 } from "./my-listings";
 
 describe("myListingStatusLabel", () => {
@@ -75,6 +79,13 @@ describe("myListingsNotice", () => {
     expect(myListingsNotice("deleted")).toMatch(/deleted/);
   });
 
+  it("confirms every status change, saying what it means for the listing", () => {
+    expect(myListingsNotice("reserved")).toMatch(/reserved.*still message/);
+    expect(myListingsNotice("sold")).toMatch(/sold.*no one can send/);
+    expect(myListingsNotice("rented")).toMatch(/rented.*no one can send/);
+    expect(myListingsNotice("reopened")).toMatch(/back in the search/);
+  });
+
   it("says nothing for anything else", () => {
     expect(myListingsNotice(undefined)).toBeNull();
     expect(myListingsNotice("hacked")).toBeNull();
@@ -120,5 +131,93 @@ describe("saveChangesLabel", () => {
     expect(saveChangesLabel({ saving: false, photosBusy: false })).toBe(
       "Save changes",
     );
+  });
+});
+
+describe("statusActions", () => {
+  const targets = (...args: Parameters<typeof statusActions>) =>
+    statusActions(...args).map((action) => action.status);
+
+  it("offers reserving or closing a published listing", () => {
+    expect(statusActions("PUBLISHED", "SALE")).toEqual([
+      { status: "RESERVED", label: "Mark as reserved" },
+      { status: "CLOSED", label: "Mark as sold" },
+    ]);
+  });
+
+  it("says rented instead of sold for a rental", () => {
+    expect(statusActions("PUBLISHED", "RENT")[1]?.label).toBe("Mark as rented");
+    expect(statusActions("RESERVED", "RENT")[0]?.label).toBe("Mark as rented");
+  });
+
+  it("lets a reserved listing close or go back to published", () => {
+    expect(statusActions("RESERVED", "SALE")).toEqual([
+      { status: "CLOSED", label: "Mark as sold" },
+      { status: "PUBLISHED", label: "Cancel reservation" },
+    ]);
+  });
+
+  it("only offers publishing again once sold or rented, as the API refuses reserving it", () => {
+    expect(statusActions("CLOSED", "SALE")).toEqual([
+      { status: "PUBLISHED", label: "Publish again" },
+    ]);
+    expect(targets("CLOSED", "RENT")).toEqual(["PUBLISHED"]);
+  });
+
+  it("has nothing for a draft, which is published from its photos step", () => {
+    expect(statusActions("DRAFT", "SALE")).toEqual([]);
+  });
+
+  it("never offers the current status or a draft", () => {
+    for (const status of ["PUBLISHED", "RESERVED", "CLOSED"] as const) {
+      for (const type of ["SALE", "RENT"] as const) {
+        const offered = targets(status, type);
+        expect(offered).not.toContain(status);
+        expect(offered).not.toContain("DRAFT");
+      }
+    }
+  });
+});
+
+describe("statusChangeDone", () => {
+  it("names what happened for the notice", () => {
+    expect(statusChangeDone("RESERVED", "SALE")).toBe("reserved");
+    expect(statusChangeDone("CLOSED", "SALE")).toBe("sold");
+    expect(statusChangeDone("CLOSED", "RENT")).toBe("rented");
+    expect(statusChangeDone("PUBLISHED", "RENT")).toBe("reopened");
+  });
+});
+
+describe("readListingStatus", () => {
+  function form(value?: string) {
+    const data = new FormData();
+    if (value !== undefined) data.set("status", value);
+    return data;
+  }
+
+  it("reads a status the owner can choose", () => {
+    expect(readListingStatus(form("RESERVED"))).toBe("RESERVED");
+    expect(readListingStatus(form("CLOSED"))).toBe("CLOSED");
+    expect(readListingStatus(form("PUBLISHED"))).toBe("PUBLISHED");
+  });
+
+  it("refuses a missing status, a draft or anything else", () => {
+    expect(readListingStatus(form())).toBeNull();
+    expect(readListingStatus(form("DRAFT"))).toBeNull();
+    expect(readListingStatus(form("SOLD"))).toBeNull();
+    expect(readListingStatus(form("reserved"))).toBeNull();
+  });
+});
+
+describe("readListingType", () => {
+  it("reads a rental, and counts anything else as a sale", () => {
+    const data = new FormData();
+    data.set("listingType", "RENT");
+    expect(readListingType(data)).toBe("RENT");
+    data.set("listingType", "SALE");
+    expect(readListingType(data)).toBe("SALE");
+    data.set("listingType", "hacked");
+    expect(readListingType(data)).toBe("SALE");
+    expect(readListingType(new FormData())).toBe("SALE");
   });
 });

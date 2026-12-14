@@ -4,6 +4,7 @@ import {
   availabilityLabel,
   canOpenFavourite,
   favouriteButtonLabel,
+  favouriteCardLook,
   favouriteFormReturnTo,
   loginToFavouriteHref,
   parseFavouriteForm,
@@ -67,6 +68,18 @@ describe("availabilityLabel", () => {
     expect(availabilityLabel("UNAVAILABLE", "SALE")).toBe(
       "No longer available",
     );
+  });
+});
+
+describe("favouriteCardLook", () => {
+  it("keeps available and reserved listings in colour, as they can still be contacted", () => {
+    expect(favouriteCardLook("AVAILABLE")).toBe("normal");
+    expect(favouriteCardLook("RESERVED")).toBe("normal");
+  });
+
+  it("greys out sold or rented listings, and also fades the ones no longer available", () => {
+    expect(favouriteCardLook("CLOSED")).toBe("greyed");
+    expect(favouriteCardLook("UNAVAILABLE")).toBe("faded");
   });
 });
 

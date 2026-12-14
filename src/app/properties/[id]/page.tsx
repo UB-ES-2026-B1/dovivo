@@ -208,6 +208,7 @@ export default async function PropertyPage({ params }: Props) {
               owner={property.owner}
               propertyId={property.id}
               viewerId={session?.user.id}
+              closed={property.status === "CLOSED"}
             />
           </aside>
         </div>
