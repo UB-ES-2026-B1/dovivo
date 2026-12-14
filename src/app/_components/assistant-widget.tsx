@@ -19,6 +19,8 @@ import { api } from "~/trpc/react";
  */
 export function AssistantWidget() {
   const [open, setOpen] = useState(false);
+  // Larger panel, to read long answers and listings more comfortably.
+  const [expanded, setExpanded] = useState(false);
   const [entries, setEntries] = useState<ChatEntry[]>([]);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -94,7 +96,11 @@ export function AssistantWidget() {
           onKeyDown={(event) => {
             if (event.key === "Escape") close();
           }}
-          className="flex max-h-[min(32rem,calc(100vh-6rem))] w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl sm:w-96"
+          className={`flex w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl ${
+            expanded
+              ? "h-[calc(100vh-6rem)] sm:w-[40rem]"
+              : "max-h-[min(32rem,calc(100vh-6rem))] sm:w-96"
+          }`}
         >
           <header className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
             <div>
@@ -106,6 +112,14 @@ export function AssistantWidget() {
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setExpanded((value) => !value)}
+                aria-pressed={expanded}
+                className="rounded-full px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              >
+                {expanded ? "Smaller" : "Expand"}
+              </button>
               {entries.length > 0 && (
                 <button
                   type="button"
