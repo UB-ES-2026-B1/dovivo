@@ -408,14 +408,19 @@ Show a notice that the user is talking to an AI.
   Roles alternate `user` / `assistant`, starting and ending with `user`; at most 20 messages
   of 1–1000 characters each. Reuse `assistantChatSchema` from `~/lib/validators/assistant`.
   When the conversation reaches the limit, offer to start a new one.
-- Output `{ reply, suggestContact }`. Append `reply` as the assistant's message. When
+- Output `{ reply, suggestContact, listings }`. Append `reply` as the assistant's message. When
   `suggestContact` is `true` the FAQ didn't cover the question: show a link to the contact
   form (US-25).
+- `listings` (US-24.B2): when the user looks for a home, the assistant searches the published
+  listings with `property.list`'s filters and returns up to 2, cheapest first unless asked
+  otherwise. Same card shape as `property.list` items; show them under the reply, linking to
+  `/properties/<id>`. They come from the search, not from the model's text. Empty otherwise.
 - Errors: `PRECONDITION_FAILED` when the assistant is turned off on this server
   (`ASSISTANT_PROVIDER` empty); `TOO_MANY_REQUESTS` past 30 messages per user per day (per
   server instance); `INTERNAL_SERVER_ERROR` when the model didn't answer (the message can be
   retried, and doesn't count towards the quota). Keep what the user typed in all cases.
-- Answers take a few seconds: show a loading state and disable sending meanwhile.
+- Answers take a few seconds (a search takes two model calls): show a loading state and
+  disable sending meanwhile.
 
 ## Open points
 

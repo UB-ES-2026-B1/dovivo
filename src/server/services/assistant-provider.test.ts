@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  ASSISTANT_MAX_ROUNDS,
   ASSISTANT_MAX_TOKENS,
   createAnthropicProvider,
   createOllamaProvider,
+  type AssistantTool,
 } from "./assistant-provider";
 
 const config = vi.hoisted(() => ({
@@ -160,5 +162,219 @@ describe("getAssistantProvider", () => {
     const provider = await load();
     expect(provider).not.toBeNull();
     expect(typeof provider?.complete).toBe("function");
+  });
+});
+
+describe("tool use", () => {
+  const run = vi.fn<AssistantTool["run"]>();
+  const tool: AssistantTool = {
+    name: "search_listings",
+    description: "Search listings",
+    inputSchema: { type: "object", properties: { city: { type: "string" } } },
+    run,
+  };
+  const question = {
+    system: "sys",
+    messages: [{ role: "user" as const, content: "Flats in Girona?" }],
+    tools: [tool],
+  };
+
+  beforeEach(() => {
+    run.mockReset();
+    run.mockResolvedValue({ content: '{"total":1}' });
+  });
+
+  describe("anthropic", () => {
+    const create = vi.fn();
+    const provider = createAnthropicProvider({ create }, "claude-haiku-5-5");
+    const toolUse = {
+      content: [
+        { type: "text", text: "Let me look." },
+        {
+          type: "tool_use",
+          id: "toolu_1",
+          name: "search_listings",
+          input: { city: "Girona" },
+        },
+      ],
+      stop_reason: "tool_use",
+    };
+
+    beforeEach(() => create.mockReset());
+
+    it("runs the tool, sends the result back and returns the final text", async () => {
+      create.mockResolvedValueOnce(toolUse).mockResolvedValueOnce({
+        content: [{ type: "text", text: "The cheapest is in Girona." }],
+        stop_reason: "end_turn",
+      });
+
+      await expect(provider.complete(question)).resolves.toEqual({
+        text: "The cheapest is in Girona.",
+        refused: false,
+      });
+      expect(run).toHaveBeenCalledWith({ city: "Girona" });
+      expect(create.mock.calls[0]![0]).toMatchObject({
+        tools: [
+          {
+            name: "search_listings",
+            description: "Search listings",
+            input_schema: tool.inputSchema,
+          },
+        ],
+      });
+      // The second call carries the model's turn unchanged and the tool result after it.
+      const secondCall = create.mock.calls[1]![0] as { messages: unknown[] };
+      expect(secondCall.messages).toEqual([
+        ...question.messages,
+        { role: "assistant", content: toolUse.content },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_1",
+              content: '{"total":1}',
+            },
+          ],
+        },
+      ]);
+    });
+
+    it("marks errors and unknown tools as error results", async () => {
+      run.mockResolvedValue({ content: "Invalid filters", isError: true });
+      create
+        .mockResolvedValueOnce({
+          content: [
+            { ...toolUse.content[1], id: "toolu_1" },
+            { ...toolUse.content[1], id: "toolu_2", name: "delete_listing" },
+          ],
+          stop_reason: "tool_use",
+        })
+        .mockResolvedValueOnce({
+          content: [{ type: "text", text: "Sorry." }],
+          stop_reason: "end_turn",
+        });
+
+      await provider.complete(question);
+
+      const secondCall = create.mock.calls[1]![0] as {
+        messages: { content: unknown }[];
+      };
+      expect(secondCall.messages.at(-1)!.content).toEqual([
+        {
+          type: "tool_result",
+          tool_use_id: "toolu_1",
+          content: "Invalid filters",
+          is_error: true,
+        },
+        {
+          type: "tool_result",
+          tool_use_id: "toolu_2",
+          content: "Unknown tool: delete_listing",
+          is_error: true,
+        },
+      ]);
+    });
+
+    it(`stops after ${ASSISTANT_MAX_ROUNDS} calls even if the model keeps using tools`, async () => {
+      create.mockResolvedValue(toolUse);
+
+      await expect(provider.complete(question)).resolves.toEqual({
+        text: "Let me look.",
+        refused: false,
+      });
+      expect(create).toHaveBeenCalledTimes(ASSISTANT_MAX_ROUNDS);
+      expect(run).toHaveBeenCalledTimes(ASSISTANT_MAX_ROUNDS - 1);
+    });
+
+    it("sends no tools when there are none", async () => {
+      create.mockResolvedValue({
+        content: [{ type: "text", text: "Hi" }],
+        stop_reason: "end_turn",
+      });
+
+      await provider.complete({ ...question, tools: [] });
+
+      expect(create.mock.calls[0]![0]).not.toHaveProperty("tools");
+    });
+  });
+
+  describe("ollama", () => {
+    const fetchImpl =
+      vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+    const provider = createOllamaProvider(
+      fetchImpl,
+      "http://localhost:11434",
+      "llama3.2",
+    );
+    const body = (call: number) =>
+      JSON.parse(fetchImpl.mock.calls[call]![1].body as string) as {
+        messages: unknown[];
+        tools?: unknown[];
+      };
+
+    beforeEach(() => fetchImpl.mockReset());
+
+    it("runs the tool calls and sends the results back as tool messages", async () => {
+      const assistantTurn = {
+        role: "assistant",
+        content: "",
+        tool_calls: [
+          {
+            function: {
+              name: "search_listings",
+              arguments: { city: "Girona" },
+            },
+          },
+        ],
+      };
+      fetchImpl
+        .mockResolvedValueOnce(Response.json({ message: assistantTurn }))
+        .mockResolvedValueOnce(
+          Response.json({
+            message: { role: "assistant", content: "One flat in Girona." },
+          }),
+        );
+
+      await expect(provider.complete(question)).resolves.toEqual({
+        text: "One flat in Girona.",
+        refused: false,
+      });
+      expect(run).toHaveBeenCalledWith({ city: "Girona" });
+      expect(body(0).tools).toEqual([
+        {
+          type: "function",
+          function: {
+            name: "search_listings",
+            description: "Search listings",
+            parameters: tool.inputSchema,
+          },
+        },
+      ]);
+      expect(body(1).messages.slice(-2)).toEqual([
+        assistantTurn,
+        { role: "tool", tool_name: "search_listings", content: '{"total":1}' },
+      ]);
+    });
+
+    it(`stops after ${ASSISTANT_MAX_ROUNDS} calls`, async () => {
+      fetchImpl.mockImplementation(async () =>
+        Response.json({
+          message: {
+            role: "assistant",
+            content: "Searching",
+            tool_calls: [
+              { function: { name: "search_listings", arguments: {} } },
+            ],
+          },
+        }),
+      );
+
+      await expect(provider.complete(question)).resolves.toEqual({
+        text: "Searching",
+        refused: false,
+      });
+      expect(fetchImpl).toHaveBeenCalledTimes(ASSISTANT_MAX_ROUNDS);
+    });
   });
 });

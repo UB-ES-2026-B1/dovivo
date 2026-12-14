@@ -8,6 +8,8 @@ import {
 } from "./assistant";
 import { ASSISTANT_FAQ } from "./assistant-faq";
 import { type AssistantProvider } from "./assistant-provider";
+import { type PropertyCard } from "./property-card";
+import { listPropertyCards, type PropertyListDb } from "./property-list";
 import { createRateLimiter } from "./rate-limit";
 
 const complete = vi.fn<AssistantProvider["complete"]>();
@@ -16,7 +18,10 @@ const limiter = createRateLimiter({ limit: 2, windowMs: 60_000 });
 const input = {
   messages: [{ role: "user" as const, content: "How do I publish a home?" }],
 };
-const chat = () => chatWithAssistant(provider, "user_1", input, limiter);
+// The search itself is tested in assistant-search.test.ts; here only what reaches the user.
+vi.mock("./property-list", () => ({ listPropertyCards: vi.fn() }));
+const db = {} as PropertyListDb;
+const chat = () => chatWithAssistant(db, provider, "user_1", input, limiter);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -35,10 +40,12 @@ describe("chatWithAssistant", () => {
     await expect(chat()).resolves.toEqual({
       reply: "Go to Publish and fill in the form.",
       suggestContact: false,
+      listings: [],
     });
     expect(complete).toHaveBeenCalledWith({
       system: ASSISTANT_SYSTEM_PROMPT,
       messages: input.messages,
+      tools: [expect.objectContaining({ name: "search_listings" })],
     });
     expect(ASSISTANT_SYSTEM_PROMPT).toContain(ASSISTANT_FAQ);
   });
@@ -52,6 +59,7 @@ describe("chatWithAssistant", () => {
     await expect(chat()).resolves.toEqual({
       reply: "I don't know that, sorry.",
       suggestContact: true,
+      listings: [],
     });
   });
 
@@ -77,7 +85,7 @@ describe("chatWithAssistant", () => {
 
   it("answers PRECONDITION_FAILED without counting quota when there is no provider", async () => {
     await expect(
-      chatWithAssistant(null, "user_1", input, limiter),
+      chatWithAssistant(db, null, "user_1", input, limiter),
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(limiter.check("user_1").allowed).toBe(true);
     expect(limiter.check("user_1").allowed).toBe(true);
@@ -93,7 +101,7 @@ describe("chatWithAssistant", () => {
     expect(complete).not.toHaveBeenCalled();
     // Other users keep their own quota.
     await expect(
-      chatWithAssistant(provider, "user_2", input, limiter),
+      chatWithAssistant(db, provider, "user_2", input, limiter),
     ).resolves.toMatchObject({ reply: "ok" });
   });
 
@@ -117,5 +125,44 @@ describe("chatWithAssistant", () => {
     complete.mockResolvedValue({ text: "ok", refused: false });
     await chat();
     await expect(chat()).resolves.toMatchObject({ reply: "ok" });
+  });
+
+  describe("with a search", () => {
+    const flat = { id: "p1", title: "Cheap flat" } as PropertyCard;
+
+    beforeEach(() => {
+      vi.mocked(listPropertyCards).mockResolvedValue({
+        items: [flat],
+        nextCursor: undefined,
+        total: 1,
+      });
+      complete.mockImplementation(async ({ tools }) => {
+        await tools![0]!.run({ city: "Girona", maxPriceEuros: 800 });
+        return { text: "The cheapest is in Girona.", refused: false };
+      });
+    });
+
+    it("returns the listings the search found under the reply", async () => {
+      await expect(chat()).resolves.toEqual({
+        reply: "The cheapest is in Girona.",
+        suggestContact: false,
+        listings: [flat],
+      });
+      expect(listPropertyCards).toHaveBeenCalledWith(
+        db,
+        expect.objectContaining({ city: "Girona", maxPriceCents: 80000 }),
+      );
+    });
+
+    it("still shows the listings if the model writes no text", async () => {
+      complete.mockImplementation(async ({ tools }) => {
+        await tools![0]!.run({ city: "Girona" });
+        return { text: "", refused: false };
+      });
+
+      const result = await chat();
+      expect(result.listings).toEqual([flat]);
+      expect(result.reply).not.toBe("");
+    });
   });
 });
