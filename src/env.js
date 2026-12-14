@@ -44,6 +44,13 @@ export const env = createEnv({
     CONTACT_EMAIL: z.string().email().optional(),
     // Public URL of the app, for the links in the emails.
     APP_URL: z.string().url().default("http://localhost:3000"),
+    // Assistant (US-24): `anthropic` (Claude API) or `ollama` (local open model). Optional so the
+    // app boots without it: `assistant.chat` then answers that the assistant is unavailable.
+    ASSISTANT_PROVIDER: z.enum(["anthropic", "ollama"]).optional(),
+    ANTHROPIC_API_KEY: z.string().optional(),
+    // Model name for the chosen provider; each provider has a default.
+    ASSISTANT_MODEL: z.string().optional(),
+    OLLAMA_URL: z.string().url().optional(),
     NODE_ENV: z
       .enum(["development", "test", "production"])
       .default("development"),
@@ -83,6 +90,10 @@ export const env = createEnv({
     EMAIL_FROM: process.env.EMAIL_FROM,
     CONTACT_EMAIL: process.env.CONTACT_EMAIL,
     APP_URL: process.env.APP_URL,
+    ASSISTANT_PROVIDER: process.env.ASSISTANT_PROVIDER,
+    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+    ASSISTANT_MODEL: process.env.ASSISTANT_MODEL,
+    OLLAMA_URL: process.env.OLLAMA_URL,
     NODE_ENV: process.env.NODE_ENV,
   },
   /**

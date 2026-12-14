@@ -398,6 +398,25 @@ Both queries default to 20 items (max 50). Pass `nextCursor` back unchanged as `
 (`undefined` at the end); it includes a `Date` transported by superjson and an id for ties
 (`lastMessageAt` can be `null` for the inbox). Use `getNextPageParam: (p) => p.nextCursor`.
 
+## Assistant (US-24)
+
+`api.assistant.chat.useMutation()` answers questions about how dovivo works, from a FAQ
+(`src/server/services/assistant-faq.ts`). Signed-in users only (`UNAUTHORIZED` otherwise).
+Show a notice that the user is talking to an AI.
+
+- Input `{ messages }`: the whole conversation, kept by the widget (the server stores nothing).
+  Roles alternate `user` / `assistant`, starting and ending with `user`; at most 20 messages
+  of 1–1000 characters each. Reuse `assistantChatSchema` from `~/lib/validators/assistant`.
+  When the conversation reaches the limit, offer to start a new one.
+- Output `{ reply, suggestContact }`. Append `reply` as the assistant's message. When
+  `suggestContact` is `true` the FAQ didn't cover the question: show a link to the contact
+  form (US-25).
+- Errors: `PRECONDITION_FAILED` when the assistant is turned off on this server
+  (`ASSISTANT_PROVIDER` empty); `TOO_MANY_REQUESTS` past 30 messages per user per day (per
+  server instance); `INTERNAL_SERVER_ERROR` when the model didn't answer (the message can be
+  retried, and doesn't count towards the quota). Keep what the user typed in all cases.
+- Answers take a few seconds: show a loading state and disable sending meanwhile.
+
 ## Open points
 
 Pending decisions already listed in contract §10 and in §7 "Contracte API (T-06)" are not

@@ -1,3 +1,4 @@
+import { assistantRouter } from "~/server/api/routers/assistant";
 import { authRouter } from "~/server/api/routers/auth";
 import { contactRouter } from "~/server/api/routers/contact";
 import { conversationRouter } from "~/server/api/routers/conversation";
@@ -12,6 +13,7 @@ import { createCallerFactory, createTRPCRouter } from "~/server/api/trpc";
  * All routers added in /api/routers should be manually added here.
  */
 export const appRouter = createTRPCRouter({
+  assistant: assistantRouter,
   auth: authRouter,
   contact: contactRouter,
   conversation: conversationRouter,
