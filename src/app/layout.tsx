@@ -3,6 +3,7 @@ import "~/styles/globals.css";
 import { type Metadata } from "next";
 import { Geist } from "next/font/google";
 
+import { AssistantWidget } from "~/app/_components/assistant-widget";
 import { SessionGuard } from "~/app/_components/session-guard";
 import { SiteHeader } from "~/app/_components/site-header";
 import { auth } from "~/server/auth";
@@ -31,6 +32,8 @@ export default async function RootLayout({
           <SessionGuard signedIn={!!session} />
           <SiteHeader />
           {children}
+          {/* Help chatbot (US-24.F1): signed-in users only, as `assistant.chat` requires. */}
+          {session && <AssistantWidget />}
         </TRPCReactProvider>
       </body>
     </html>
