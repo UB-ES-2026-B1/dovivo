@@ -4,8 +4,20 @@ import {
   type AssistantMessage,
 } from "~/lib/validators/assistant";
 
-/** A message shown in the widget: the assistant's may suggest the contact form (US-25). */
-export type ChatEntry = AssistantMessage & { suggestContact?: boolean };
+import type { RouterOutputs } from "~/trpc/react";
+
+/** A listing found by the assistant's search (US-24.B2), shown as a small card. */
+export type AssistantListing =
+  RouterOutputs["assistant"]["chat"]["listings"][number];
+
+/**
+ * A message shown in the widget: the assistant's may suggest the contact form (US-25) and carry
+ * the listings its search found. Only `role` and `content` are sent back to the server.
+ */
+export type ChatEntry = AssistantMessage & {
+  suggestContact?: boolean;
+  listings?: AssistantListing[];
+};
 
 /** Whether one more user message fits in `assistant.chat`'s limit. */
 export function canContinue(entries: readonly ChatEntry[]): boolean {

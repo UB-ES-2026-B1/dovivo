@@ -7,8 +7,11 @@ import {
   assistantErrorMessage,
   canContinue,
   nextConversation,
+  type AssistantListing,
   type ChatEntry,
 } from "~/app/_lib/assistant-chat";
+import { cardFeatures, cardLocation } from "~/app/_lib/listing-text";
+import { formatPrice } from "~/lib/format";
 import { api } from "~/trpc/react";
 
 /**
@@ -63,10 +66,10 @@ export function AssistantWidget() {
     chat.mutate(
       { messages: next.messages },
       {
-        onSuccess: ({ reply, suggestContact }) => {
+        onSuccess: ({ reply, suggestContact, listings }) => {
           setEntries((current) => [
             ...current,
-            { role: "assistant", content: reply, suggestContact },
+            { role: "assistant", content: reply, suggestContact, listings },
           ]);
         },
         onError: (failure) => {
@@ -171,6 +174,15 @@ export function AssistantWidget() {
                     <span className="sr-only">Assistant: </span>
                     {entry.content}
                   </p>
+                  {entry.listings && entry.listings.length > 0 && (
+                    <ul className="mt-2 space-y-2">
+                      {entry.listings.map((listing) => (
+                        <li key={listing.id}>
+                          <ListingLink listing={listing} />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   {entry.suggestContact && (
                     <Link
                       href="/contact"
@@ -268,5 +280,40 @@ export function AssistantWidget() {
         {open ? "Close help" : "Need help?"}
       </button>
     </div>
+  );
+}
+
+/** A listing found by the assistant: photo, price, title and location, linking to its page. */
+function ListingLink({ listing }: { listing: AssistantListing }) {
+  const features = cardFeatures(listing);
+  return (
+    <Link
+      href={`/properties/${listing.id}`}
+      className="flex gap-3 rounded-xl border border-slate-200 bg-white p-2 hover:border-emerald-700 focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:outline-none"
+    >
+      <div className="h-16 w-20 shrink-0 overflow-hidden rounded-lg bg-slate-100">
+        {listing.cover && (
+          // Same as the listing cards: no image host configured for next/image yet.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={listing.cover.thumbnailUrl ?? listing.cover.url}
+            alt=""
+            className="h-full w-full object-cover"
+          />
+        )}
+      </div>
+      <div className="min-w-0">
+        <p className="font-bold text-slate-900">
+          {formatPrice(listing.priceCents, {
+            currency: listing.currency,
+            listingType: listing.listingType,
+          })}
+        </p>
+        <p className="truncate font-medium text-slate-800">{listing.title}</p>
+        <p className="truncate text-xs text-slate-500">
+          {[cardLocation(listing), ...features].join(" · ")}
+        </p>
+      </div>
+    </Link>
   );
 }
