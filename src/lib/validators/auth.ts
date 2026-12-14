@@ -55,5 +55,11 @@ export const resetPasswordSchema = signUpSchema
     token: z.string().min(1).max(256),
   });
 
+/**
+ * How long a password reset link works. The server computes the token expiry from it and the
+ * forgot/reset pages and the email show it, so the texts can't drift from the real value.
+ */
+export const RESET_LINK_TTL_MINUTES = 60;
+
 export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;

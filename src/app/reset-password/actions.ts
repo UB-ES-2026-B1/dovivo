@@ -8,6 +8,7 @@ import {
   SIGN_IN_AFTER_RESET_URL,
 } from "~/app/_lib/password-recovery";
 import { type ResetPasswordState } from "~/app/reset-password/form-state";
+import { auth, signOut } from "~/server/auth";
 import { api } from "~/trpc/server";
 
 /**
@@ -35,6 +36,12 @@ export async function resetPassword(
     return { formError: failure.message };
   }
 
-  // Outside the try/catch: `redirect` works by throwing.
+  // Outside the try/catch: both work by throwing a redirect.
+  // A session open in this browser was started with the old password, and /login would skip the
+  // "password changed" notice for a signed-in user, so close it first. Sessions on other devices
+  // are the backend's job (JWT).
+  if (await auth()) {
+    await signOut({ redirectTo: SIGN_IN_AFTER_RESET_URL });
+  }
   redirect(SIGN_IN_AFTER_RESET_URL);
 }

@@ -5,6 +5,7 @@ import { useActionState, useEffect, useRef } from "react";
 import { Field } from "~/app/_components/form-field";
 import { requestResetLink } from "~/app/forgot-password/actions";
 import { initialForgotPasswordState } from "~/app/forgot-password/form-state";
+import { RESET_LINK_TTL_MINUTES } from "~/lib/validators/auth";
 
 const submitClass =
   "w-full rounded-full bg-emerald-700 px-4 py-2 font-medium text-white hover:bg-emerald-800 disabled:opacity-60";
@@ -41,7 +42,8 @@ export function ForgotPasswordForm() {
           If there is a dovivo account for{" "}
           <strong className="break-all">{state.sentTo}</strong>, we have sent it
           a link to choose a new password. Check your inbox and your spam
-          folder. The link works once and expires in 60 minutes.
+          folder. The link works once and expires in {RESET_LINK_TTL_MINUTES}{" "}
+          minutes.
         </p>
 
         {/* Same action again with the same address: only the newest link works. */}
