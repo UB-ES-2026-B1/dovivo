@@ -1,3 +1,5 @@
+import { after } from "next/server";
+
 import {
   conversationListSchema,
   conversationMarkReadSchema,
@@ -18,6 +20,7 @@ import {
   messageRateLimiter,
   replyRateLimiter,
 } from "~/server/services/rate-limit";
+import { sendReplyEmail } from "~/server/services/reply-email";
 
 /**
  * Chat between an interested user and a listing's advertiser (contract §7, ADR 0003).
@@ -35,9 +38,31 @@ export const conversationRouter = createTRPCRouter({
     ),
   reply: protectedProcedure
     .input(conversationReplySchema)
-    .mutation(({ ctx, input }) =>
-      replyToConversation(ctx.db, ctx.session.user.id, input, replyRateLimiter),
-    ),
+    .mutation(async ({ ctx, input }) => {
+      const { message, notification } = await replyToConversation(
+        ctx.db,
+        ctx.session.user.id,
+        input,
+        replyRateLimiter,
+      );
+      if (notification) {
+        try {
+          after(() =>
+            sendReplyEmail(notification.to, {
+              conversationId: input.conversationId,
+              body: message.body,
+              senderName: ctx.session.user.name ?? null,
+              listingTitle: notification.listingTitle,
+            }),
+          );
+        } catch {
+          console.warn(
+            `[conversation.reply] Could not schedule email for conversation ${input.conversationId}`,
+          );
+        }
+      }
+      return message;
+    }),
   markRead: protectedProcedure
     .input(conversationMarkReadSchema)
     .mutation(({ ctx, input }) =>

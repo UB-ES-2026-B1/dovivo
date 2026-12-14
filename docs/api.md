@@ -327,7 +327,9 @@ been physically deleted, the legacy cursor has no position to recover and return
 
 `api.property.setStatus.useMutation()` takes `{ id, status }` and returns `{ id, status }`.
 Reuse `setPropertyStatusSchema`, `settableListingStatusSchema` and `SetPropertyStatusInput`
-from `~/lib/validators/property`. Only the signed-in owner can change a listing.
+from `~/lib/validators/property`. Only the signed-in owner can change a listing. To show only the
+actions that apply, use `nextListingStatuses(listing.status)` from the same file (it returns `[]` for a
+draft); `listingStatusSources` is the same table the server checks.
 
 | Current status | Allowed new status |
 | --- | --- |
@@ -378,7 +380,12 @@ All four procedures require a session (`UNAUTHORIZED` otherwise). For the three 
   `reply` allows 120 replies/hour per user across all chats. This is separate from the
   20 contacts/hour via `start`; exceeding either quota gives `TOO_MANY_REQUESTS` on that procedure.
   An unavailable listing can still receive replies in an existing chat. On success refresh
-  the newest messages and inbox. Reply email notifications belong to US-23.
+  the newest messages and inbox. The first unread reply from a sender triggers an email to
+  the other participant after the response, with the listing title, sender's name, a short
+  preview and a link to `/chats/<conversationId>`. Further replies from that sender do not
+  trigger another email until `markRead` clears all their unread messages in this chat, nor
+  while the recipient read one of them in the last 5 minutes (they have the chat open).
+  A recipient without an email address is skipped. Email failures do not affect the reply.
 - `conversation.markRead({ conversationId, upToMessageId? })` → `{ count }`, the number newly marked.
   After displaying a page or poll result, pass the id of the newest message shown (from either
   participant). Only unread incoming messages through that message in `(createdAt, id)` order,

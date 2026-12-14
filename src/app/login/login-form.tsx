@@ -1,6 +1,7 @@
 "use client";
 
 import { signIn } from "next-auth/react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -80,6 +81,14 @@ export function LoginForm({ callbackUrl }: { callbackUrl: string }) {
         maxLength={PASSWORD_MAX_BYTES}
         errors={fieldErrors.password}
       />
+      <p className="-mt-2 text-right text-sm">
+        <Link
+          href="/forgot-password"
+          className="font-medium text-emerald-700 hover:underline"
+        >
+          Forgot your password?
+        </Link>
+      </p>
 
       {formError && (
         <p role="alert" className="text-sm text-red-600">
