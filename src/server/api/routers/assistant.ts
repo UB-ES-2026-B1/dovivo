@@ -10,6 +10,7 @@ export const assistantRouter = createTRPCRouter({
     .input(assistantChatSchema)
     .mutation(({ ctx, input }) =>
       chatWithAssistant(
+        ctx.db,
         getAssistantProvider(),
         ctx.session.user.id,
         input,

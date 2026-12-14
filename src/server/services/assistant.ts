@@ -3,6 +3,8 @@ import { TRPCError } from "@trpc/server";
 import { type AssistantChatInput } from "~/lib/validators/assistant";
 import { ASSISTANT_FAQ } from "./assistant-faq";
 import { type AssistantProvider } from "./assistant-provider";
+import { createSearchListingsTool } from "./assistant-search";
+import { type PropertyListDb } from "./property-list";
 import { type RateLimiter } from "./rate-limit";
 
 /**
@@ -23,8 +25,15 @@ answer with this exact line: ${CONTACT_MARKER}
 Do the same for requests about a specific account, listing or payment, which only the team can
 handle.
 
-You can't see the user's account, listings or chats, and you can't do anything for them: you
-only explain. Never invent features, prices, listings, rules or links that aren't in the FAQ.
+When the user is looking for a home, use search_listings with the filters they gave. Unless they
+ask for another order, sort by price, cheapest first. The listings you find are shown to the user
+as cards under your answer, with photo, price and link: introduce them in one or two sentences
+(for example, which one is cheapest and where) without repeating every detail or writing links.
+If nothing matches, say so and suggest which filter they could relax; don't search again on your
+own. Never mention a listing you didn't get from search_listings.
+
+You can't see the user's account, their own listings or chats, and you can't do anything for
+them: you only explain and search. Never invent features, prices, listings, rules or links.
 
 <faq>
 ${ASSISTANT_FAQ}
@@ -34,6 +43,7 @@ const REFUSED_REPLY =
   "Sorry, I can't help with that. If you need something about dovivo, the team can help you.";
 
 export async function chatWithAssistant(
+  db: PropertyListDb,
   provider: AssistantProvider | null,
   userId: string,
   { messages }: AssistantChatInput,
@@ -53,11 +63,13 @@ export async function chatWithAssistant(
     });
   }
 
+  const search = createSearchListingsTool(db);
   let answer: Awaited<ReturnType<AssistantProvider["complete"]>>;
   try {
     answer = await provider.complete({
       system: ASSISTANT_SYSTEM_PROMPT,
       messages,
+      tools: [search.tool],
     });
   } catch (error) {
     limiter.refund(userId);
@@ -71,15 +83,23 @@ export async function chatWithAssistant(
     });
   }
 
-  if (answer.refused) return { reply: REFUSED_REPLY, suggestContact: true };
+  if (answer.refused) {
+    return { reply: REFUSED_REPLY, suggestContact: true, listings: [] };
+  }
 
+  // The cards come from the last search, never from the model's text.
+  const listings = search.found();
   const suggestContact = answer.text.includes(CONTACT_MARKER);
   const reply = answer.text.replaceAll(CONTACT_MARKER, "").trim();
   if (!reply) {
-    return {
-      reply: "Sorry, I don't know the answer. The dovivo team can help you.",
-      suggestContact: true,
-    };
+    return listings.length > 0
+      ? { reply: "Here are some options:", suggestContact, listings }
+      : {
+          reply:
+            "Sorry, I don't know the answer. The dovivo team can help you.",
+          suggestContact: true,
+          listings,
+        };
   }
-  return { reply, suggestContact };
+  return { reply, suggestContact, listings };
 }

@@ -44,6 +44,7 @@ describe("assistant.chat", () => {
     await expect(makeCaller(session).chat(input)).resolves.toEqual({
       reply: "Hello!",
       suggestContact: false,
+      listings: [],
     });
   });
 
