@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { RESET_LINK_TTL_MINUTES } from "~/lib/validators/auth";
 import { passwordResetEmail } from "~/server/services/password-reset-email";
 
 const LINK = "https://dovivo.test/reset-password?token=abc_DEF-123";
@@ -25,7 +26,9 @@ describe("passwordResetEmail", () => {
 
   it("has the link and the expiry in the plain-text version", () => {
     expect(message.text).toContain(`Choose a new password: ${LINK}`);
-    expect(message.text).toContain("expires in 60 minutes");
+    expect(message.text).toContain(
+      `expires in ${RESET_LINK_TTL_MINUTES} minutes`,
+    );
   });
 
   it("escapes the token so it can't break the HTML", () => {

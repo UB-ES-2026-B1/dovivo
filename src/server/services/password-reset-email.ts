@@ -4,6 +4,7 @@ import {
   type EmailMessage,
 } from "~/server/services/email";
 import { escapeHtml } from "~/server/services/new-message-email";
+import { RESET_LINK_TTL_MINUTES } from "~/lib/validators/auth";
 
 /**
  * Email with the link to choose a new password (US-08). Same look as the other dovivo emails:
@@ -17,8 +18,7 @@ export function passwordResetEmail(
   const link = `${appUrl}/reset-password?token=${encodeURIComponent(token)}`;
   const intro =
     "We received a request to reset the password of your dovivo account. Click the button below to choose a new one.";
-  const note =
-    "This link expires in 60 minutes and works only once. If you did not request it, you can ignore this email: your password will not change.";
+  const note = `This link expires in ${RESET_LINK_TTL_MINUTES} minutes and works only once. If you did not request it, you can ignore this email: your password will not change.`;
 
   const text = [
     "Hi,",

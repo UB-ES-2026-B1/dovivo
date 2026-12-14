@@ -1,12 +1,16 @@
 import { createHash, randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 
-import { signInSchema, type ResetPasswordInput } from "~/lib/validators/auth";
+import {
+  RESET_LINK_TTL_MINUTES,
+  signInSchema,
+  type ResetPasswordInput,
+} from "~/lib/validators/auth";
 import { type AppPrismaClient } from "~/server/db-omit";
 import { hashPassword } from "~/server/services/auth";
 import { signInLimiters } from "~/server/services/rate-limit";
 
-const TOKEN_TTL_MS = 60 * 60 * 1000;
+const TOKEN_TTL_MS = RESET_LINK_TTL_MINUTES * 60 * 1000;
 const digest = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 const invalidToken = () =>
