@@ -103,6 +103,10 @@ export async function deleteListing(
     }
   }
 
+  // The dialog on "My listings" (`navigate=client`) refreshes and navigates on the client. Both a
+  // redirect and a revalidation re-render that page from this response, and when that unmounts the
+  // form still waiting for it the transition can hang: the dialog stays on "Deleting…".
+  if (form.get("navigate") === "client") return { deleted: true };
   refreshListingPages();
   redirect(`${MY_LISTINGS_PATH}?done=deleted`);
 }

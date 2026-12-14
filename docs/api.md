@@ -323,6 +323,39 @@ a snapshot. A malformed cursor, a cursor from another sort, or an unknown `sort`
 `BAD_REQUEST`. A bare cuid from before US-11 is accepted with `NEWEST` only; if that row has
 been physically deleted, the legacy cursor has no position to recover and returns an empty page.
 
+## Reserve, close or reopen a listing (US-20)
+
+`api.property.setStatus.useMutation()` takes `{ id, status }` and returns `{ id, status }`.
+Reuse `setPropertyStatusSchema`, `settableListingStatusSchema` and `SetPropertyStatusInput`
+from `~/lib/validators/property`. Only the signed-in owner can change a listing. To show only the
+actions that apply, use `nextListingStatuses(listing.status)` from the same file (it returns `[]` for a
+draft); `listingStatusSources` is the same table the server checks.
+
+| Current status | Allowed new status |
+| --- | --- |
+| `DRAFT` | None here. Use `property.publish` for first publication. |
+| `PUBLISHED` | `RESERVED`, `CLOSED` |
+| `RESERVED` | `PUBLISHED`, `CLOSED` |
+| `CLOSED` | `PUBLISHED` (reopen before reserving again) |
+
+Requesting the current non-draft status succeeds without changing any dates. All transitions
+preserve the original `publishedAt`, including reopening. An invalid input (including target
+`DRAFT`) gives `BAD_REQUEST`; a disallowed transition gives `CONFLICT`. No session gives
+`UNAUTHORIZED`, another owner's listing `FORBIDDEN`, and a missing or soft-deleted listing `NOT_FOUND`.
+
+- **Search and owner dashboard:** `property.list` only shows `PUBLISHED`. Reopening restores the
+  listing to search with its original publication date. `property.mine` includes every status.
+- **Detail and favourites:** `property.byId` stays public for `RESERVED` and `CLOSED` and returns
+  `status`. Use “Reserved”, or for `CLOSED`, “Sold” (`listingType: "SALE"`) / “Rented” (`"RENT"`).
+  `favourite.list` keeps the saved listing with `availability: "RESERVED"` / `"CLOSED"`; reopening
+  restores `"AVAILABLE"`.
+- **Contact:** `RESERVED` still accepts `conversation.start`. For `CLOSED`, hide the contact form:
+  `start` returns `CONFLICT` (“This listing is closed and no longer accepts new contacts.”).
+  Participants can still use `conversation.reply` in an existing chat.
+
+After success, invalidate `property.mine`, `property.byId({ id })`, `property.list` and
+`favourite.list` so cached cards, detail and contact controls reflect the new status.
+
 ## My chats (US-22)
 
 All four procedures require a session (`UNAUTHORIZED` otherwise). For the three taking
@@ -347,7 +380,12 @@ All four procedures require a session (`UNAUTHORIZED` otherwise). For the three 
   `reply` allows 120 replies/hour per user across all chats. This is separate from the
   20 contacts/hour via `start`; exceeding either quota gives `TOO_MANY_REQUESTS` on that procedure.
   An unavailable listing can still receive replies in an existing chat. On success refresh
-  the newest messages and inbox. Reply email notifications belong to US-23.
+  the newest messages and inbox. The first unread reply from a sender triggers an email to
+  the other participant after the response, with the listing title, sender's name, a short
+  preview and a link to `/chats/<conversationId>`. Further replies from that sender do not
+  trigger another email until `markRead` clears all their unread messages in this chat, nor
+  while the recipient read one of them in the last 5 minutes (they have the chat open).
+  A recipient without an email address is skipped. Email failures do not affect the reply.
 - `conversation.markRead({ conversationId, upToMessageId? })` → `{ count }`, the number newly marked.
   After displaying a page or poll result, pass the id of the newest message shown (from either
   participant). Only unread incoming messages through that message in `(createdAt, id)` order,

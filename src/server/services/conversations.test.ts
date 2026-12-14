@@ -113,16 +113,23 @@ describe("startConversation: access", () => {
     expect(rateLimiter.check).not.toHaveBeenCalled();
   });
 
-  it.each(["RESERVED", "CLOSED"])(
-    "accepts a %s listing (its detail page still opens)",
-    async (status) => {
-      fakeDb.property.findUnique.mockResolvedValue(listing({ status }));
+  it("accepts new contacts for a reserved listing", async () => {
+    fakeDb.property.findUnique.mockResolvedValue(
+      listing({ status: "RESERVED" }),
+    );
+    await expect(start()).resolves.toMatchObject({ conversationId: "conv_1" });
+  });
 
-      await expect(start()).resolves.toMatchObject({
-        conversationId: "conv_1",
-      });
-    },
-  );
+  it("rejects new contacts for a closed listing before charging quota or sending", async () => {
+    fakeDb.property.findUnique.mockResolvedValue(listing({ status: "CLOSED" }));
+    await expect(start()).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "This listing is closed and no longer accepts new contacts.",
+    });
+    expect(rateLimiter.check).not.toHaveBeenCalled();
+    expect(fakeDb.$transaction).not.toHaveBeenCalled();
+    expect(email.send).not.toHaveBeenCalled();
+  });
 });
 
 describe("startConversation: saving the message", () => {

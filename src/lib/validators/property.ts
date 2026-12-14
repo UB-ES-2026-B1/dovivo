@@ -32,6 +32,40 @@ export const propertyIdSchema = z.object({
   id: z.string().trim().min(1).max(50),
 });
 
+export const settableListingStatusSchema = z.enum([
+  "PUBLISHED",
+  "RESERVED",
+  "CLOSED",
+]);
+export const setPropertyStatusSchema = propertyIdSchema.extend({
+  status: settableListingStatusSchema,
+});
+export type SetPropertyStatusInput = z.infer<typeof setPropertyStatusSchema>;
+export type SettableListingStatus = z.infer<typeof settableListingStatusSchema>;
+
+/**
+ * Which statuses a listing can come from to reach each target with `property.setStatus` (US-20).
+ * The target itself is left out, so asking for the current status changes nothing. Drafts are
+ * published with `property.publish`, never here.
+ */
+export const listingStatusSources: Record<
+  SettableListingStatus,
+  readonly SettableListingStatus[]
+> = {
+  PUBLISHED: ["RESERVED", "CLOSED"],
+  RESERVED: ["PUBLISHED"],
+  CLOSED: ["PUBLISHED", "RESERVED"],
+};
+
+/** The statuses the owner can move a listing to from `current`, e.g. to show only those buttons. */
+export function nextListingStatuses(
+  current: SettableListingStatus | "DRAFT",
+): SettableListingStatus[] {
+  return settableListingStatusSchema.options.filter((target) =>
+    listingStatusSources[target].some((source) => source === current),
+  );
+}
+
 /** Largest value of a Postgres `integer` column. Bigger numbers would fail in the database. */
 export const DB_INT_MAX = 2_147_483_647;
 

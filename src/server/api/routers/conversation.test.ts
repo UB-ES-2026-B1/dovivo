@@ -1,9 +1,11 @@
 import { type PrismaClient } from "@prisma/client";
 import { type Session } from "next-auth";
+import type * as NextServer from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createCaller } from "~/server/api/root";
-import { type EmailSender } from "~/server/services/email";
+import { getEmailSender, type EmailSender } from "~/server/services/email";
+import { RECENT_READ_MS } from "~/server/services/chat-inbox";
 import {
   messageRateLimiter,
   replyRateLimiter,
@@ -16,13 +18,30 @@ import {
 const email = { send: vi.fn<EmailSender["send"]>() };
 
 vi.mock("~/server/services/email", () => ({
-  getEmailSender: () => email,
+  getEmailSender: vi.fn(),
   getAppUrl: () => "https://dovivo.test",
+}));
+const afterResponse = vi.hoisted(() =>
+  vi.fn<(work: () => Promise<void>) => void>(),
+);
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof NextServer>()),
+  after: afterResponse,
 }));
 
 const tx = {
-  conversation: { upsert: vi.fn(), updateMany: vi.fn() },
-  message: { create: vi.fn() },
+  conversation: {
+    upsert: vi.fn(),
+    updateMany: vi.fn(),
+    findUniqueOrThrow: vi.fn(),
+  },
+  $queryRaw: vi.fn(),
+  message: {
+    create: vi.fn(),
+    findFirst: vi.fn(),
+    updateMany: vi.fn(),
+    findUnique: vi.fn(),
+  },
 };
 const fakeDb = {
   conversation: { findFirst: vi.fn(), findMany: vi.fn() },
@@ -48,6 +67,11 @@ const input = { propertyId: "prop_1", body: "Is it still available?" };
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(getEmailSender).mockReturnValue(email);
+  tx.$queryRaw.mockResolvedValue([
+    { interestedUserId: "user_1", advertiserId: "owner_1" },
+  ]);
+  tx.message.findFirst.mockResolvedValue({ id: "pending" });
   messageRateLimiter.reset();
   replyRateLimiter.reset();
   vi.spyOn(console, "log").mockImplementation(() => undefined);
@@ -164,17 +188,29 @@ describe("my chats access", () => {
     "%s hides missing and other users' chats",
     async (_name, call) => {
       fakeDb.conversation.findFirst.mockResolvedValue(null);
+      tx.$queryRaw.mockResolvedValue([]);
       await expect(call(makeCaller())).rejects.toMatchObject({
         code: "NOT_FOUND",
       });
-      const [query] = fakeDb.conversation.findFirst.mock.calls[0] as [
-        { where: unknown },
-      ];
-      expect(query.where).toEqual({
-        id: chat.conversationId,
-        OR: [{ interestedUserId: "user_1" }, { advertiserId: "user_1" }],
-      });
-      expect(fakeDb.$transaction).not.toHaveBeenCalled();
+      if (_name === "messages") {
+        const [query] = fakeDb.conversation.findFirst.mock.calls[0] as [
+          { where: unknown },
+        ];
+        expect(query.where).toEqual({
+          id: chat.conversationId,
+          OR: [{ interestedUserId: "user_1" }, { advertiserId: "user_1" }],
+        });
+        expect(fakeDb.$transaction).not.toHaveBeenCalled();
+      } else {
+        expect(tx.$queryRaw).toHaveBeenCalledWith(
+          expect.anything(),
+          chat.conversationId,
+          "user_1",
+          "user_1",
+        );
+        expect(tx.message.create).not.toHaveBeenCalled();
+        expect(tx.message.updateMany).not.toHaveBeenCalled();
+      }
       expect(fakeDb.message.findMany).not.toHaveBeenCalled();
       expect(fakeDb.message.updateMany).not.toHaveBeenCalled();
     },
@@ -198,26 +234,15 @@ describe("my chats access", () => {
   });
 
   it("passes the displayed message id to markRead", async () => {
-    fakeDb.conversation.findFirst.mockResolvedValue({
-      interestedUserId: "user_1",
-      advertiserId: "owner_1",
-    });
-    fakeDb.message.findUnique.mockResolvedValue(null);
+    tx.message.findUnique.mockResolvedValue(null);
     await expect(
       makeCaller().markRead({ ...chat, upToMessageId: "missing" }),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
-    expect(fakeDb.message.updateMany).not.toHaveBeenCalled();
+    expect(tx.message.updateMany).not.toHaveBeenCalled();
   });
 });
 
 describe("conversation.reply", () => {
-  beforeEach(() => {
-    fakeDb.conversation.findFirst.mockResolvedValue({
-      interestedUserId: "user_1",
-      advertiserId: "owner_1",
-    });
-  });
-
   it.each(["", "  ", "a".repeat(2001)])(
     "rejects invalid message text",
     async (body) => {
@@ -249,17 +274,9 @@ describe("conversation.reply", () => {
     expect(tx.message.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: {
-          conversation: {
-            connect: {
-              id: chat.conversationId,
-              OR: [
-                { interestedUserId: "owner_1" },
-                { advertiserId: "owner_1" },
-              ],
-            },
-          },
+          conversationId: chat.conversationId,
           body: "See you there",
-          sender: { connect: { id: "owner_1" } },
+          senderId: "owner_1",
         },
       }),
     );
@@ -287,5 +304,173 @@ describe("conversation.reply", () => {
     await makeCaller().reply(reply);
     expect(tx.message.create).toHaveBeenCalledOnce();
     expect(email.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("reply notifications", () => {
+  const saved = {
+    id: "m1",
+    body: "See you there",
+    createdAt: new Date(),
+    senderId: "user_1",
+    readAt: null,
+  };
+  const property = { title: "Pis a Gràcia" };
+  const to = "recipient@example.test";
+  beforeEach(() => {
+    tx.message.findFirst.mockResolvedValue(null);
+    tx.message.create.mockResolvedValue(saved);
+    tx.conversation.findUniqueOrThrow.mockResolvedValue({
+      property,
+      advertiser: { email: to },
+    });
+  });
+
+  it.each([
+    ["user_1", "advertiser"],
+    ["owner_1", "interestedUser"],
+  ])(
+    "defers the first unread email from %s to the other participant",
+    async (senderId, recipient) => {
+      const message = { ...saved, senderId };
+      tx.message.create.mockResolvedValue(message);
+      tx.conversation.findUniqueOrThrow.mockResolvedValue({
+        property,
+        [recipient]: { email: to },
+      });
+      expect(await makeCaller(session(senderId, "Joan")).reply(reply)).toEqual(
+        message,
+      );
+      expect(tx.message.findFirst).toHaveBeenCalledWith({
+        where: {
+          ...chat,
+          senderId,
+          OR: [{ readAt: null }, { readAt: { gte: expect.any(Date) as Date } }],
+        },
+        select: { id: true },
+      });
+      expect(tx.conversation.findUniqueOrThrow).toHaveBeenCalledWith({
+        where: { id: chat.conversationId },
+        select: {
+          property: { select: { title: true } },
+          [recipient]: { select: { email: true } },
+          [recipient === "advertiser" ? "interestedUser" : "advertiser"]: false,
+        },
+      });
+      expect(email.send).not.toHaveBeenCalled();
+      expect(afterResponse).toHaveBeenCalledOnce();
+      await afterResponse.mock.calls[0]![0]();
+      const [mail] = email.send.mock.calls[0]!;
+      expect(mail.to).toBe(to);
+      for (const value of [
+        "Joan",
+        property.title,
+        message.body,
+        "https://dovivo.test/chats/conv_1",
+      ]) {
+        expect(mail.text).toContain(value);
+        expect(mail.html).toContain(value);
+      }
+    },
+  );
+
+  it("emails again only once the recipient has read everything and left the chat", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // The sender's messages in this chat, with when the recipient read them.
+      const sent: { readAt: Date | null }[] = [];
+      type ReadFilter = { readAt: null } | { readAt: { gte: Date } };
+      tx.message.findFirst.mockImplementation(
+        ({ where }: { where: { OR: ReadFilter[] } }) => {
+          const [, recent] = where.OR as [unknown, { readAt: { gte: Date } }];
+          const aware = sent.some(
+            ({ readAt }) => readAt === null || readAt >= recent.readAt.gte,
+          );
+          return aware ? { id: "aware" } : null;
+        },
+      );
+      tx.message.create.mockImplementation(() => {
+        sent.push({ readAt: null });
+        return saved;
+      });
+      tx.message.updateMany.mockImplementation(
+        ({ where }: { where: unknown }) => {
+          expect(where).toEqual({
+            ...chat,
+            senderId: saved.senderId,
+            readAt: null,
+          });
+          const unread = sent.filter(({ readAt }) => readAt === null);
+          for (const message of unread) message.readAt = new Date();
+          return { count: unread.length };
+        },
+      );
+      const sender = makeCaller();
+      const recipient = makeCaller(session("owner_1"));
+
+      await sender.reply(reply); // nothing pending: email
+      await sender.reply(reply); // the first one is still unread: no email
+      expect(afterResponse).toHaveBeenCalledOnce();
+
+      expect(await recipient.markRead(chat)).toEqual({ count: 2 });
+      vi.advanceTimersByTime(60_000);
+      await sender.reply(reply); // read a minute ago, the chat is open: no email
+      expect(afterResponse).toHaveBeenCalledOnce();
+
+      await recipient.markRead(chat);
+      vi.advanceTimersByTime(RECENT_READ_MS + 1);
+      await sender.reply(reply); // everything read and nothing for 5 minutes: email
+      expect(afterResponse).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("silently skips a recipient without an email address", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    tx.conversation.findUniqueOrThrow.mockResolvedValue({
+      property,
+      advertiser: { email: null },
+    });
+    expect(await makeCaller().reply(reply)).toEqual(saved);
+    expect(afterResponse).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing SMTP", "failed send", "failed scheduling"])(
+    "logs %s without failing the reply",
+    async (failure) => {
+      const warn = vi
+        .spyOn(console, "warn")
+        .mockImplementation(() => undefined);
+      if (failure === "missing SMTP")
+        vi.mocked(getEmailSender).mockReturnValue(null);
+      if (failure === "failed send")
+        email.send.mockRejectedValue(new Error(to));
+      if (failure === "failed scheduling")
+        afterResponse.mockImplementationOnce(() => {
+          throw new Error(to);
+        });
+      expect(await makeCaller().reply(reply)).toEqual(saved);
+      expect(afterResponse).toHaveBeenCalledOnce();
+      if (failure !== "failed scheduling")
+        await afterResponse.mock.calls[0]![0]();
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(chat.conversationId),
+      );
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(to);
+    },
+  );
+
+  it("never schedules an email if the commit fails", async () => {
+    fakeDb.$transaction.mockImplementationOnce(
+      async (run: (t: typeof tx) => Promise<unknown>) => {
+        await run(tx);
+        expect(afterResponse).not.toHaveBeenCalled();
+        throw new Error("commit failed");
+      },
+    );
+    await expect(makeCaller().reply(reply)).rejects.toThrow("commit failed");
+    expect(afterResponse).not.toHaveBeenCalled();
   });
 });

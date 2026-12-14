@@ -14,6 +14,7 @@ const fake = {
   conversation: { findMany: vi.fn(), findFirst: vi.fn() },
   message: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
   $transaction: vi.fn(),
+  $queryRaw: vi.fn(),
 };
 const db = fake as unknown as AppPrismaClient;
 const at = new Date("2026-10-10T09:00:00Z");
@@ -57,7 +58,15 @@ const incoming = {
   createdAt: at,
   readAt: null,
 };
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => {
+  vi.resetAllMocks();
+  fake.$transaction.mockImplementation((run: (t: typeof fake) => unknown) =>
+    run(fake),
+  );
+  fake.$queryRaw.mockResolvedValue([
+    { interestedUserId: "buyer", advertiserId: "owner" },
+  ]);
+});
 
 describe("listConversations", () => {
   it("scopes the sorted inbox to both roles and loads previews and incoming unread counts together", async () => {
@@ -206,10 +215,6 @@ it.each([
   ["buyer", "owner"],
   ["owner", "buyer"],
 ])("marks only incoming unread messages once for %s", async (userId, other) => {
-  fake.conversation.findFirst.mockResolvedValue({
-    interestedUserId: "buyer",
-    advertiserId: "owner",
-  });
   const messages = [
     incoming,
     { ...incoming, senderId: "owner" },
@@ -260,12 +265,6 @@ it.each([
 
 describe("markRead through the displayed message", () => {
   const input = { conversationId: "c2", upToMessageId: "m2" };
-  beforeEach(() => {
-    fake.conversation.findFirst.mockResolvedValue({
-      interestedUserId: "buyer",
-      advertiserId: "owner",
-    });
-  });
 
   it("limits the incoming unread update to the displayed timestamp and inclusive id", async () => {
     fake.message.findUnique.mockResolvedValue({ createdAt: at });
@@ -306,17 +305,15 @@ describe("markRead through the displayed message", () => {
 describe("replyToConversation", () => {
   const input = { conversationId: "c2", body: "Hello" };
   const tx = {
-    message: { create: vi.fn() },
+    $queryRaw: fake.$queryRaw,
+    message: { create: vi.fn(), findFirst: vi.fn() },
     conversation: { updateMany: vi.fn() },
   };
   const limiter = createRateLimiter({ limit: 3, windowMs: 60_000 });
   const reply = () => replyToConversation(db, "buyer", input, limiter);
   beforeEach(() => {
     limiter.reset();
-    fake.conversation.findFirst.mockResolvedValue({
-      interestedUserId: "buyer",
-      advertiserId: "owner",
-    });
+    tx.message.findFirst.mockResolvedValue({ id: "pending" });
     tx.message.create.mockResolvedValue(incoming);
     fake.$transaction.mockImplementation((run: (t: typeof tx) => unknown) =>
       run(tx),
@@ -350,7 +347,7 @@ describe("replyToConversation", () => {
     for (const createdAt of [at, newer, delayed]) {
       const saved = { ...incoming, createdAt };
       tx.message.create.mockResolvedValueOnce(saved);
-      expect(await reply()).toEqual(saved);
+      expect(await reply()).toEqual({ message: saved, notification: null });
       expect(activity).toEqual(createdAt === delayed ? newer : createdAt);
     }
     expect(fake.$transaction).toHaveBeenCalledTimes(3);
@@ -371,7 +368,7 @@ describe("replyToConversation", () => {
       );
       await expect(reply()).rejects.toMatchObject({ code: "NOT_FOUND" });
       expect(tx.conversation.updateMany).not.toHaveBeenCalled();
-      expect(await reply()).toEqual(incoming);
+      expect(await reply()).toEqual({ message: incoming, notification: null });
       await expect(reply()).rejects.toMatchObject({
         code: "TOO_MANY_REQUESTS",
       });
@@ -380,7 +377,12 @@ describe("replyToConversation", () => {
 
   it("refunds and propagates other transaction failures", async () => {
     const error = new Error("commit failed");
-    fake.$transaction.mockRejectedValueOnce(error);
+    fake.$transaction.mockImplementationOnce(
+      async (run: (t: typeof tx) => Promise<unknown>) => {
+        await run(tx);
+        throw error;
+      },
+    );
     await expect(reply()).rejects.toBe(error);
     for (let i = 0; i < 3; i++)
       expect(limiter.check("buyer").allowed).toBe(true);

@@ -63,7 +63,7 @@ export function advanceLastMessageAt(
 /**
  * Sends a message to the advertiser of a listing (`conversation.start`):
  * 1. `NOT_FOUND` if the user couldn't open the listing (missing, deleted, someone else's draft),
- *    as `property.byId`; `FORBIDDEN` if it is their own listing (US-21).
+ *    as `property.byId`; `FORBIDDEN` for their own listing; `CONFLICT` for a closed listing.
  * 2. `TOO_MANY_REQUESTS` past the user's message limit (checked after 1, so refused requests
  *    don't use it up).
  * 3. In one transaction: creates the conversation if it doesn't exist, adds the message and
@@ -94,6 +94,13 @@ export async function startConversation(
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "You can't send a message about your own listing.",
+    });
+  }
+
+  if (property.status === "CLOSED") {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "This listing is closed and no longer accepts new contacts.",
     });
   }
 

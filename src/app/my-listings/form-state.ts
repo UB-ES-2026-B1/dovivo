@@ -12,6 +12,6 @@ export type EditListingFormState = {
   formError?: string;
 };
 
-export type DeleteListingState = { error?: string };
+export type DeleteListingState = { error?: string; deleted?: boolean };
 
 export const initialDeleteListingState: DeleteListingState = {};

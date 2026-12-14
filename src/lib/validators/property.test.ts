@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   createPropertySchema,
   DB_INT_MAX,
+  listingStatusSources,
+  nextListingStatuses,
   propertyFiltersSchema,
   savedSearchFiltersSchema,
   updatePropertySchema,
@@ -274,5 +276,23 @@ describe("updatePropertySchema", () => {
         postalCode: "99999",
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("nextListingStatuses", () => {
+  it.each([
+    ["DRAFT", []],
+    ["PUBLISHED", ["RESERVED", "CLOSED"]],
+    ["RESERVED", ["PUBLISHED", "CLOSED"]],
+    ["CLOSED", ["PUBLISHED"]],
+  ] as const)("from %s offers %j", (current, expected) => {
+    expect(nextListingStatuses(current)).toEqual(expected);
+  });
+
+  it("never offers the current status or a draft as a target", () => {
+    for (const [target, sources] of Object.entries(listingStatusSources)) {
+      expect(sources).not.toContain(target);
+      expect(sources).not.toContain("DRAFT");
+    }
   });
 });
