@@ -25,7 +25,8 @@ const storage = {
 };
 let storageConfigured = true;
 
-vi.mock("~/server/services/photo-storage", () => ({
+vi.mock(import("~/server/services/photo-storage"), async (importOriginal) => ({
+  ...(await importOriginal()),
   getPhotoStorage: () => (storageConfigured ? storage : null),
 }));
 
@@ -106,7 +107,7 @@ beforeEach(() => {
     (run: (tx: typeof fakeDb) => unknown) => run(fakeDb),
   );
   fakeDb.property.findUnique.mockResolvedValue(ownListing);
-  fakeDb.$queryRaw.mockResolvedValue([]);
+  fakeDb.$queryRaw.mockResolvedValue([ownListing]);
   fakeDb.propertyImage.deleteMany.mockResolvedValue({ count: 1 });
   fakeDb.propertyImage.findMany.mockResolvedValue([]);
 });
@@ -360,7 +361,7 @@ describe("property.photos.confirm", () => {
     );
   });
 
-  it("locks the listing before counting its photos", async () => {
+  it("locks the listing before counting or publishing its photos", async () => {
     await uploaded();
     fakeDb.propertyImage.count.mockResolvedValue(0);
     fakeDb.propertyImage.create.mockResolvedValue(created);
@@ -368,6 +369,32 @@ describe("property.photos.confirm", () => {
     await makeCaller().confirm({ propertyId: "prop_1", key: KEY });
 
     expectLockedBefore("prop_1", fakeDb.propertyImage.count);
+    expectLockedBefore("prop_1", storage.upload);
+  });
+
+  it("does not publish files when account deletion won the listing lock", async () => {
+    await uploaded();
+    fakeDb.$queryRaw.mockResolvedValueOnce([]);
+
+    await expect(
+      makeCaller().confirm({ propertyId: "prop_1", key: KEY }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(storage.upload).not.toHaveBeenCalled();
+    expect(fakeDb.propertyImage.create).not.toHaveBeenCalled();
+  });
+
+  it("cleans up a partial upload without discarding the retry key", async () => {
+    await uploaded();
+    fakeDb.propertyImage.count.mockResolvedValue(0);
+    storage.upload
+      .mockResolvedValueOnce()
+      .mockRejectedValueOnce(new Error("down"));
+
+    await expect(
+      makeCaller().confirm({ propertyId: "prop_1", key: KEY }),
+    ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+    expect(storage.remove).toHaveBeenCalledWith([DISPLAY, THUMB]);
+    expect(fakeDb.propertyImage.create).not.toHaveBeenCalled();
   });
 
   it("adds later photos at the end, without changing the cover", async () => {
@@ -437,7 +464,7 @@ describe("property.photos.confirm", () => {
       message: "Each photo can be at most 5 MB.",
     });
     expect(storage.download).not.toHaveBeenCalled();
-    expect(storage.remove).toHaveBeenCalledWith([KEY, DISPLAY, THUMB]);
+    expect(storage.remove).toHaveBeenCalledWith([KEY]);
   });
 
   it("refuses and deletes a file that isn't really a JPG or PNG", async () => {
@@ -451,7 +478,7 @@ describe("property.photos.confirm", () => {
       message: "Only JPG or PNG photos are allowed",
     });
     expect(storage.upload).not.toHaveBeenCalled();
-    expect(storage.remove).toHaveBeenCalledWith([KEY, DISPLAY, THUMB]);
+    expect(storage.remove).toHaveBeenCalledWith([KEY]);
   });
 
   it("refuses the 16th photo even if another tab got the URL first", async () => {
@@ -465,7 +492,7 @@ describe("property.photos.confirm", () => {
       message: "A listing can have at most 15 photos.",
     });
     expect(fakeDb.propertyImage.create).not.toHaveBeenCalled();
-    expect(storage.remove).toHaveBeenCalledWith([KEY, DISPLAY, THUMB]);
+    expect(storage.remove).toHaveBeenCalledWith([KEY]);
   });
 
   it("returns the photo a parallel call with the same key registered meanwhile", async () => {
@@ -479,6 +506,7 @@ describe("property.photos.confirm", () => {
     ).resolves.toEqual(created);
     expect(fakeDb.propertyImage.create).not.toHaveBeenCalled();
     // The published files belong to the registered photo: only the upload goes.
+    expect(storage.upload).not.toHaveBeenCalled();
     expect(storage.remove).toHaveBeenCalledWith([KEY]);
   });
 
