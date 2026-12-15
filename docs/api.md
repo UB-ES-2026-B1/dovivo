@@ -398,6 +398,27 @@ Both queries default to 20 items (max 50). Pass `nextCursor` back unchanged as `
 (`undefined` at the end); it includes a `Date` transported by superjson and an id for ties
 (`lastMessageAt` can be `null` for the inbox). Use `getNextPageParam: (p) => p.nextCursor`.
 
+## Saved searches (US-16)
+
+All four `savedSearch` procedures require a session (`UNAUTHORIZED` otherwise). The owner
+always comes from the session. A missing search and another user's search both give
+`NOT_FOUND` on update or delete. Reuse the schemas in `~/lib/validators/saved-search`.
+
+- `savedSearch.create({ name, filters, alertsEnabled? })` returns the saved search. The
+  trimmed name must be 1–100 characters. `filters` uses `savedSearchFiltersSchema` from
+  `~/lib/validators/property` on write and read: the same filters as `property.list`, with
+  `sort`, `limit` and `cursor` stripped. `{}` matches all listings. Alerts default to `true`.
+- `savedSearch.list({ limit?, cursor? })` returns `{ items, nextCursor }`, newest creation
+  first, then descending id. Default 20, maximum 50. Pass `nextCursor` (`{ createdAt, id }`
+  with a superjson `Date`) back unchanged; `undefined` means the end. Each item and both
+  write responses contain `id`, `name`, `filters`, `alertsEnabled`, `lastAlertedAt`,
+  `createdAt` and `updatedAt`.
+- `savedSearch.update({ id, name?, filters?, alertsEnabled? })` changes at least one field.
+  `filters` replaces the whole filter set. To pause, send only `{ id, alertsEnabled: false }`.
+  Editing or resuming preserves the checkpoint, so pending listings can still match.
+- `savedSearch.delete({ id })` returns `{ id }`. After any change invalidate `savedSearch.list`.
+  Invalid inputs give `BAD_REQUEST`.
+
 ## Assistant (US-24)
 
 `api.assistant.chat.useMutation()` answers questions about how dovivo works, from a FAQ
