@@ -4,15 +4,22 @@ import { createCaller } from "~/server/api/root";
 import { type AppPrismaClient } from "~/server/db-omit";
 
 const savedSearch = {
+  count: vi.fn(),
   findMany: vi.fn(),
   create: vi.fn(),
   updateManyAndReturn: vi.fn(),
   deleteMany: vi.fn(),
 };
+const queryRaw = vi.fn();
+const tx = { savedSearch, $queryRaw: queryRaw };
+const db = {
+  savedSearch,
+  $transaction: (fn: (client: typeof tx) => Promise<unknown>) => fn(tx),
+};
 
 function caller(signedIn = true) {
   return createCaller({
-    db: { savedSearch } as unknown as AppPrismaClient,
+    db: db as unknown as AppPrismaClient,
     session: signedIn
       ? { user: { id: "me", role: "USER" }, expires: new Date().toISOString() }
       : null,
@@ -35,6 +42,8 @@ const row = {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.spyOn(console, "log").mockImplementation(() => undefined);
+  queryRaw.mockResolvedValue([{ id: "me", alertsEnabled: true }]);
+  savedSearch.count.mockResolvedValue(0);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -83,6 +92,21 @@ describe("savedSearch", () => {
         },
       }),
     );
+  });
+
+  it("counts only the owner's searches, including paused ones, and rejects number 21", async () => {
+    savedSearch.count.mockResolvedValueOnce(19).mockResolvedValueOnce(20);
+    savedSearch.create.mockResolvedValue(row);
+    const api = caller();
+    await api.create(row);
+    await expect(
+      api.create({ ...row, alertsEnabled: false }),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("20") as unknown,
+    });
+    expect(savedSearch.count).toHaveBeenCalledWith({ where: { userId: "me" } });
+    expect(savedSearch.create).toHaveBeenCalledTimes(1);
   });
 
   it("rejects invalid names, listing filters, empty patches and invalid pages", async () => {
@@ -144,6 +168,40 @@ describe("savedSearch", () => {
     expect(await caller().delete({ id })).toEqual({ id });
   });
 
+  it("resumes from now, clearing the id, without skipping matches on a second enable", async () => {
+    const api = caller();
+    const resume = { id: row.id, alertsEnabled: true, name: "New name" };
+    queryRaw.mockResolvedValueOnce([{ alertsEnabled: false }]);
+    savedSearch.updateManyAndReturn.mockResolvedValue([row]);
+    const start = Date.now();
+    await api.update(resume);
+    const [args] = savedSearch.updateManyAndReturn.mock.calls[0] as [
+      { data: { lastAlertedAt: Date } },
+    ];
+    expect(args.data.lastAlertedAt.getTime()).toBeGreaterThanOrEqual(start);
+    expect(args.data.lastAlertedAt.getTime()).toBeLessThanOrEqual(Date.now());
+    expect(args).toMatchObject({
+      where: { id: row.id, userId: "me" },
+      data: {
+        name: resume.name,
+        alertsEnabled: true,
+        lastAlertedPropertyId: null,
+      },
+    });
+    await api.update(resume);
+    expect(savedSearch.updateManyAndReturn.mock.calls[1]?.[0]).toMatchObject({
+      data: { name: resume.name, alertsEnabled: true },
+    });
+    expect(
+      savedSearch.updateManyAndReturn.mock.calls[1]?.[0],
+    ).not.toHaveProperty("data.lastAlertedAt");
+    queryRaw.mockResolvedValueOnce([]);
+    await expect(api.update({ ...resume, id: "theirs" })).rejects.toMatchObject(
+      { code: "NOT_FOUND" },
+    );
+    expect(savedSearch.updateManyAndReturn).toHaveBeenCalledTimes(2);
+  });
+
   it("pages only the owner's searches by creation date and id, even across a deleted cursor", async () => {
     const next = { ...row, id: "a" };
     savedSearch.findMany
@@ -179,12 +237,22 @@ describe("savedSearch", () => {
     );
   });
 
-  it("does not return invalid stored filters as a valid search", async () => {
+  it("keeps a broken search editable and the rest of the page usable", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     savedSearch.findMany.mockResolvedValue([
-      { ...row, filters: { minBedrooms: -1 } },
+      { ...row, filters: { city: "private", minBedrooms: -1 } },
+      { ...row, id: "a" },
     ]);
-    await expect(caller().list({})).rejects.toMatchObject({
-      code: "INTERNAL_SERVER_ERROR",
-    });
+    const page = await caller().list({});
+    expect(page.items).toEqual([
+      { ...row, filters: null },
+      { ...row, id: "a" },
+    ]);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("private");
+    savedSearch.updateManyAndReturn.mockResolvedValue([row]);
+    expect(await caller().update({ id: row.id, filters: row.filters })).toEqual(
+      row,
+    );
   });
 });

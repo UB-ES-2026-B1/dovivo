@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { savedSearchFiltersSchema } from "./property";
 
+export const MAX_SAVED_SEARCHES = 20;
+
 const id = z.string().trim().min(1).max(50);
 
 export const savedSearchListSchema = z.object({
