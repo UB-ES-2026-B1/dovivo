@@ -278,18 +278,21 @@ model PasswordResetToken {
 
 /// Saved searches and alerts (US-16).
 model SavedSearch {
-  id            String    @id @default(cuid())
-  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  userId        String
-  name          String
+  id                    String    @id @default(cuid())
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId                String
+  name                  String
   // Validate with savedSearchFiltersSchema on write and read (search filters without pagination).
-  filters       Json
-  alertsEnabled Boolean   @default(true)
-  lastAlertedAt DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  filters               Json
+  alertsEnabled         Boolean   @default(true)
+  // Position in (publishedAt, id) order, independent of the listing's lifetime.
+  lastAlertedAt         DateTime?
+  lastAlertedPropertyId String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   @@index([userId])
+  @@index([alertsEnabled, id])
 }
 
 // Necessary for Next auth

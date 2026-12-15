@@ -404,6 +404,33 @@ Both queries default to 20 items (max 50). Pass `nextCursor` back unchanged as `
 (`undefined` at the end); it includes a `Date` transported by superjson and an id for ties
 (`lastMessageAt` can be `null` for the inbox). Use `getNextPageParam: (p) => p.nextCursor`.
 
+## Saved searches (US-16)
+
+All four `savedSearch` procedures require a session (`UNAUTHORIZED` otherwise). The owner
+always comes from the session. A missing search and another user's search both give
+`NOT_FOUND` on update or delete. Reuse the schemas in `~/lib/validators/saved-search`.
+
+- `savedSearch.create({ name, filters, alertsEnabled? })` returns the saved search. The
+  trimmed name must be 1–100 characters. `filters` uses `savedSearchFiltersSchema` from
+  `~/lib/validators/property` on write and read: the same filters as `property.list`, with
+  `sort`, `limit` and `cursor` stripped. `{}` matches all listings. Alerts default to `true`.
+  Each account can save up to `MAX_SAVED_SEARCHES` (20), including paused searches.
+  At the limit, `BAD_REQUEST` asks the owner to delete a search first.
+- `savedSearch.list({ limit?, cursor? })` returns `{ items, nextCursor }`, newest creation
+  first, then descending id. Default 20, maximum 50. Pass `nextCursor` (`{ createdAt, id }`
+  with a superjson `Date`) back unchanged; `undefined` means the end. Each item and both
+  write responses contain `id`, `name`, `filters`, `alertsEnabled`, `lastAlertedAt`,
+  `createdAt` and `updatedAt`.
+  A stored search that no longer validates has `filters: null`. Keep it visible for repair
+  or deletion, but never run it as an unrestricted search. Other items remain usable.
+- `savedSearch.update({ id, name?, filters?, alertsEnabled? })` changes at least one field.
+  `filters` replaces the whole filter set. To pause, send only `{ id, alertsEnabled: false }`.
+  Resuming (`false` → `true`) starts from the time of reactivation: listings published
+  during the pause are skipped. Editing an active search or sending `true` again preserves
+  the checkpoint. `lastAlertedAt` can thus be a resumption time, not a delivery receipt.
+- `savedSearch.delete({ id })` returns `{ id }`. After any change invalidate `savedSearch.list`.
+  Invalid inputs give `BAD_REQUEST`.
+
 ## Assistant (US-24)
 
 `api.assistant.chat.useMutation()` answers questions about how dovivo works, from a FAQ
