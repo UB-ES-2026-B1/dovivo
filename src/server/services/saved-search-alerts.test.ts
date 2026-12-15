@@ -9,6 +9,7 @@ const search = {
   name: "Flats\r\n<nearby>",
   filters: {
     city: "Sant Cugat del Vallès",
+    province: "ÁVILA",
     maxPriceCents: 150_000,
     listingType: "RENT",
   },
@@ -63,6 +64,7 @@ describe("saved search alerts", () => {
             deletedAt: null,
             listingType: "RENT",
             citySearch: "sant cugat del valles",
+            provinceSearch: "avila",
             priceCents: { lte: 150_000 },
           },
           { owner: { blockedAt: null } },

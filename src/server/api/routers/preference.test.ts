@@ -72,7 +72,7 @@ describe("preference.provinces", () => {
     });
   });
 
-  it("pages by exact spelling and applies the selected name unchanged", async () => {
+  it("keeps the original spelling for display but searches by the normalised key", async () => {
     const api = caller("me");
     property.groupBy
       .mockResolvedValueOnce([
@@ -102,9 +102,10 @@ describe("preference.provinces", () => {
     });
     expect(last).toStrictEqual({ items: ["málaga"], nextCursor: undefined });
     const saved = await api.preference.set({ province: first.items[1] });
+    expect(saved.province).toBe("Málaga");
     await api.property.list(saved);
     expect(property.count).toHaveBeenCalledWith({
-      where: expect.objectContaining({ province: "Málaga" }) as unknown,
+      where: expect.objectContaining({ provinceSearch: "malaga" }) as unknown,
     });
   });
 
@@ -214,7 +215,7 @@ describe("preference.get and preference.set", () => {
       where: expect.objectContaining({
         listingType: "RENT",
         propertyType: { in: ["HOUSE", "STUDIO"] },
-        province: "Girona",
+        provinceSearch: "girona",
       }) as unknown,
     });
     await api.property.list({
@@ -227,7 +228,7 @@ describe("preference.get and preference.set", () => {
       where: expect.objectContaining({
         listingType: "SALE",
         propertyType: "ROOM",
-        province: "Lleida",
+        provinceSearch: "lleida",
       }) as unknown,
     });
   });
