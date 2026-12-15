@@ -1,4 +1,4 @@
-import { type SavedSearch } from "@prisma/client";
+import { type Prisma, type SavedSearch } from "@prisma/client";
 
 import { savedSearchFiltersSchema } from "~/lib/validators/property";
 import { type AppPrismaClient } from "~/server/db-omit";
@@ -11,8 +11,28 @@ const LISTING_BATCH = 100;
 
 type AlertSearch = Pick<
   SavedSearch,
-  "name" | "filters" | "createdAt" | "lastAlertedAt"
+  "name" | "filters" | "createdAt" | "lastAlertedAt" | "lastAlertedPropertyId"
 > & { email: string };
+
+function publicationWindow(
+  { createdAt, lastAlertedAt, lastAlertedPropertyId }: AlertSearch,
+  through: Date,
+): Prisma.PropertyWhereInput {
+  if (!lastAlertedAt || lastAlertedAt <= createdAt) {
+    return { publishedAt: { gt: createdAt, lte: through } };
+  }
+  // The old timestamp-only checkpoint covered the entire millisecond.
+  if (lastAlertedPropertyId === null) {
+    return { publishedAt: { gt: lastAlertedAt, lte: through } };
+  }
+  return {
+    publishedAt: { gte: lastAlertedAt, lte: through },
+    OR: [
+      { publishedAt: { gt: lastAlertedAt } },
+      { publishedAt: lastAlertedAt, id: { gt: lastAlertedPropertyId } },
+    ],
+  };
+}
 
 function alertEmail(
   { email, name }: AlertSearch,
@@ -53,7 +73,8 @@ async function alertOne(
       // Recheck eligibility and read the checkpoint under the same lock. Other instances
       // skip this search while its email is in flight; edits/deletes serialize with delivery.
       const [search] = await tx.$queryRaw<AlertSearch[]>`
-        SELECT s.name, s.filters, s."createdAt", s."lastAlertedAt", u.email::text AS email
+        SELECT s.name, s.filters, s."createdAt", s."lastAlertedAt",
+               s."lastAlertedPropertyId", u.email::text AS email
         FROM "SavedSearch" s JOIN "User" u ON u.id = s."userId"
         WHERE s.id = ${id} AND s."alertsEnabled"
           AND u."blockedAt" IS NULL AND u.email IS NOT NULL
@@ -61,41 +82,26 @@ async function alertOne(
       if (!search) return;
 
       const filters = savedSearchFiltersSchema.parse(search.filters);
-      const { lastAlertedAt, createdAt } = search;
-      const since =
-        lastAlertedAt && lastAlertedAt > createdAt ? lastAlertedAt : createdAt;
       const listings = await tx.property.findMany({
         where: {
           ...propertyListWhere(filters),
           owner: { blockedAt: null },
-          publishedAt: { gt: since, lte: through },
+          ...publicationWindow(search, through),
         },
         select: { id: true, title: true, publishedAt: true },
         orderBy: [{ publishedAt: "asc" }, { id: "asc" }],
-        take: LISTING_BATCH + 1,
+        take: LISTING_BATCH,
       });
-      if (!listings.length) return;
+      const last = listings.at(-1);
+      if (!last?.publishedAt) return;
 
-      // lastAlertedAt has no id tie-breaker. Defer the whole boundary millisecond so
-      // the next batch includes every listing with that timestamp.
-      const boundary = listings[LISTING_BATCH]?.publishedAt;
-      const matches = boundary
-        ? listings.filter(
-            ({ publishedAt }) => publishedAt && publishedAt < boundary,
-          )
-        : listings;
-      const checkpoint = matches.at(-1)?.publishedAt;
-      if (!checkpoint) {
-        console.warn(
-          `[savedSearch] Too many simultaneous publications for ${id}`,
-        );
-        return;
-      }
-
-      await sender.send(alertEmail(search, matches, appUrl));
+      await sender.send(alertEmail(search, listings, appUrl));
       await tx.savedSearch.update({
         where: { id },
-        data: { lastAlertedAt: checkpoint },
+        data: {
+          lastAlertedAt: last.publishedAt,
+          lastAlertedPropertyId: last.id,
+        },
         select: { id: true },
       });
     },

@@ -13,6 +13,7 @@ const search = {
   },
   createdAt: new Date("2026-11-01T10:00:00Z"),
   lastAlertedAt: null,
+  lastAlertedPropertyId: null,
   email: "owner@example.test",
 };
 const listing = {
@@ -67,7 +68,7 @@ describe("saved search alerts", () => {
         },
       },
       orderBy: [{ publishedAt: "asc" }, { id: "asc" }],
-      take: 101,
+      take: 100,
     });
     expect(send).toHaveBeenCalledTimes(1);
     const [message] = send.mock.calls[0]!;
@@ -83,12 +84,15 @@ describe("saved search alerts", () => {
     expect(tx.savedSearch.update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: "one" },
-        data: { lastAlertedAt: listing.publishedAt },
+        data: {
+          lastAlertedAt: listing.publishedAt,
+          lastAlertedPropertyId: "c",
+        },
       }),
     );
   });
 
-  it("excludes already notified listings and leaves the checkpoint alone on an empty scan", async () => {
+  it("keeps a legacy timestamp exclusive and leaves it alone on an empty scan", async () => {
     tx.$queryRaw.mockResolvedValue([
       { ...search, lastAlertedAt: listing.publishedAt },
     ]);
@@ -149,17 +153,63 @@ describe("saved search alerts", () => {
     expect(tx.savedSearch.update).toHaveBeenCalledTimes(1);
   });
 
-  it("defers all ties at a page boundary rather than losing part of a millisecond", async () => {
-    const tied = { ...listing, publishedAt: new Date("2026-11-03T11:00:00Z") };
-    tx.property.findMany.mockResolvedValue([
-      listing,
-      ...Array.from({ length: 100 }, (_, i) => ({ ...tied, id: `next-${i}` })),
-    ]);
+  it("continues through more than 100 simultaneous publications, then later timestamps", async () => {
+    const tied = Array.from({ length: 101 }, (_, i) => ({
+      ...listing,
+      id: `p${100 + i}`,
+    }));
+    const later = {
+      ...listing,
+      id: "a",
+      publishedAt: new Date("2026-11-03T11:00:00Z"),
+    };
+    tx.property.findMany
+      .mockResolvedValueOnce(tied.slice(0, 100))
+      .mockResolvedValueOnce([...tied.slice(100), later]);
+    tx.savedSearch.update.mockImplementation(
+      ({
+        data,
+      }: {
+        data: { lastAlertedAt: Date; lastAlertedPropertyId: string };
+      }) => {
+        tx.$queryRaw.mockResolvedValue([{ ...search, ...data }]);
+      },
+    );
+
     await run();
-    expect(send.mock.calls[0]?.[0].text).not.toContain("next-");
     expect(tx.savedSearch.update.mock.calls[0]?.[0]).toMatchObject({
-      data: { lastAlertedAt: listing.publishedAt },
+      data: {
+        lastAlertedAt: listing.publishedAt,
+        lastAlertedPropertyId: "p199",
+      },
     });
+    await run();
+    expect(tx.property.findMany.mock.calls[1]?.[0]).toMatchObject({
+      where: {
+        publishedAt: {
+          gte: listing.publishedAt,
+          lte: new Date("2026-11-04T09:59:00Z"),
+        },
+        OR: [
+          { publishedAt: { gt: listing.publishedAt } },
+          { publishedAt: listing.publishedAt, id: { gt: "p199" } },
+        ],
+      },
+      take: 100,
+    });
+    expect(tx.savedSearch.update.mock.calls[1]?.[0]).toMatchObject({
+      data: {
+        lastAlertedAt: later.publishedAt,
+        lastAlertedPropertyId: later.id,
+      },
+    });
+    const links = send.mock.calls.flatMap(([message]) =>
+      Array.from(
+        message.text.matchAll(/\/properties\/(\w+)/g),
+        (match) => match[1],
+      ),
+    );
+    expect(links).toEqual([...tied, later].map(({ id }) => id));
   });
 
   it("rotates bounded pages even when every search is skipped", async () => {

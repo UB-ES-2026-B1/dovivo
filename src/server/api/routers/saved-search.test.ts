@@ -66,9 +66,13 @@ describe("savedSearch", () => {
       filters,
       userId: "other",
       lastAlertedAt: createdAt,
+      lastAlertedPropertyId: "private",
     };
     savedSearch.create.mockResolvedValue({ ...row, filters });
     expect(await caller().create(input)).toEqual(row);
+    expect(savedSearch.create.mock.calls[0]?.[0]).not.toHaveProperty(
+      "select.lastAlertedPropertyId",
+    );
     expect(savedSearch.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: {

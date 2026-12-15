@@ -431,14 +431,15 @@ must stay running. The timer skips overlapping ticks, builds, tests and Edge run
 Each minute the worker scans the next 25 enabled searches by id, wrapping at the end.
 It skips blocked accounts and missing email addresses. For each search it locks the row
 (`FOR UPDATE SKIP LOCKED`), rechecks eligibility and applies `propertyListWhere`. Only
-available, non-deleted listings from unblocked owners with `publishedAt` strictly after
-creation or the last checkpoint qualify. A one-minute delay lets publications commit.
-An email links up to 100 matches, oldest first. Ties at the cutoff wait for the next pass;
-if more than 100 matches share one millisecond, the worker logs a warning and keeps the
-checkpoint in place rather than dropping listings.
+available, non-deleted listings from unblocked owners published strictly after the search
+was created qualify. A one-minute delay lets publications commit. Each email links up to
+100 matches in ascending `(publishedAt, id)` order.
 
 `lastAlertedAt` is the latest **publication timestamp included in an accepted email**,
-initially `null`. Empty results and failed sends leave it untouched. Another worker skips
+initially `null`. The worker also records the last listing id internally, so the next pass
+resumes strictly after that pair even if hundreds of listings share a millisecond or the
+last listing was deleted. Older checkpoints without an id exclude the entire recorded
+millisecond. Empty results and failed sends leave both values untouched. Another worker skips
 a locked search; failed searches retry on the next pass. SMTP and PostgreSQL cannot commit
 atomically: if SMTP accepts a message but confirmation or the DB commit fails, it can be
 delivered again.
