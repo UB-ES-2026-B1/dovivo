@@ -1,6 +1,8 @@
 import { type Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { secondaryActionClass } from "~/app/_lib/action-styles";
 import { ProfileDetails } from "~/app/profile/profile-details";
 import { auth } from "~/server/auth";
 import { api, HydrateClient } from "~/trpc/server";
@@ -25,6 +27,16 @@ export default async function ProfilePage() {
       <main className="container mx-auto max-w-2xl px-4 py-10">
         <h1 className="text-3xl font-bold">My profile</h1>
         <ProfileDetails />
+        <section className="mt-10 border-t border-slate-200 pt-6">
+          <h2 className="text-lg font-semibold">Search preferences</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            Choose the homes you&apos;re interested in and we&apos;ll show them
+            to you by default.
+          </p>
+          <Link href="/preferences" className={`mt-4 ${secondaryActionClass}`}>
+            Manage preferences
+          </Link>
+        </section>
       </main>
     </HydrateClient>
   );

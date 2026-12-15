@@ -33,6 +33,11 @@ export type SearchFormValues = {
   parking: boolean;
   /** Order of the results (US-11). `NEWEST` is the default and is left out of the URL. */
   sort: PropertySort;
+  /**
+   * `?all=1`: the user asked for every home, so the saved preferences (US-15) are not applied.
+   * Only means something without filters: a search never uses the preferences.
+   */
+  showAll: boolean;
 };
 
 /** The `property.list` filters a search adds; the operation comes from the page (/buy, /rent). */
@@ -130,6 +135,7 @@ export function parseSearchParams(raw: RawSearchParams): {
     maxArea: wholeNumber(first(raw.maxArea)),
     parking: ["1", "true", "on"].includes(first(raw.parking).toLowerCase()),
     sort: sortValue(first(raw.sort)),
+    showAll: ["1", "true", "on"].includes(first(raw.all).toLowerCase()),
   };
 
   const filters: SearchFilters = {
@@ -172,7 +178,8 @@ const URL_KEYS = [
 
 /**
  * Query string for the form values, without `?`. Empty fields and the default order are left out,
- * and the order goes last: `city=Reus&parking=1&sort=price-asc`.
+ * and the order goes last: `city=Reus&parking=1&sort=price-asc`. `all=1` is only written when
+ * there are no filters.
  */
 export function searchQuery(values: SearchFormValues): string {
   const params = new URLSearchParams();
@@ -182,25 +189,31 @@ export function searchQuery(values: SearchFormValues): string {
       params.set(key, key === "type" ? value.toLowerCase() : value);
   }
   if (values.parking) params.set("parking", "1");
+  if (values.showAll && params.toString() === "") params.set("all", "1");
   if (values.sort !== DEFAULT_SORT) params.set("sort", sortParam(values.sort));
   return params.toString();
 }
 
-/** The same query without the order: what the filters alone ask for. */
+/** The same query without the order or `all=1`: what the filters alone ask for. */
 export function filtersQuery(values: SearchFormValues): string {
-  return searchQuery({ ...values, sort: DEFAULT_SORT });
+  return searchQuery({ ...values, sort: DEFAULT_SORT, showAll: false });
 }
 
 /**
  * "Clear filters" link: the page with no filters but in the same order, since clearing the
- * filters doesn't mean the user wants another order.
+ * filters doesn't mean the user wants another order. With `showAll` it also leaves out the saved
+ * preferences (US-15), which the bare page would apply again.
  */
 export function clearFiltersHref(
   pathname: string,
   sort: PropertySort | undefined,
+  showAll = false,
 ): string {
-  if (!sort || sort === DEFAULT_SORT) return pathname;
-  return `${pathname}?${new URLSearchParams({ sort: sortParam(sort) }).toString()}`;
+  const params = new URLSearchParams();
+  if (showAll) params.set("all", "1");
+  if (sort && sort !== DEFAULT_SORT) params.set("sort", sortParam(sort));
+  const query = params.toString();
+  return query ? `${pathname}?${query}` : pathname;
 }
 
 /**
@@ -219,8 +232,10 @@ export function receivedQuery(raw: RawSearchParams): string {
 
 const SEARCH_FILTER_KEYS = [
   "city",
+  "province",
   "neighborhood",
   "propertyType",
+  "propertyTypes",
   "minPriceCents",
   "maxPriceCents",
   "minBedrooms",
@@ -228,7 +243,7 @@ const SEARCH_FILTER_KEYS = [
   "minAreaM2",
   "maxAreaM2",
   "hasParking",
-] as const satisfies readonly (keyof SearchFilters)[];
+] as const satisfies readonly (keyof PropertyFilters)[];
 
 /**
  * Whether any search filter is set. The operation (/buy, /rent), the order and the paging don't

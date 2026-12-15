@@ -1,12 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 
 import { PropertyGrid } from "~/app/_components/property-grid";
 import { emptyListingsMessage } from "~/app/_lib/listing-text";
 import {
-  clearFiltersHref,
   hasSearchFilters,
   NO_SEARCH_RESULTS_MESSAGE,
   resultsCountLabel,
@@ -27,14 +25,16 @@ export function PropertyFeed({
   filters,
   signedIn,
   sortControl,
+  clearHref,
 }: {
   filters: PropertyFeedFilters;
   /** Whether the hearts save the listing or send to the login (US-14.F1). */
   signedIn: boolean;
   /** The sort selector (US-11.F1), shown next to the results counter. */
   sortControl?: React.ReactNode;
+  /** The same page without filters, for "Clear filters" when nothing matches. */
+  clearHref: string;
 }) {
-  const pathname = usePathname();
   const [data, query] = api.property.list.useSuspenseInfiniteQuery(filters, {
     getNextPageParam: (lastPage) => lastPage.nextCursor,
   });
@@ -57,7 +57,7 @@ export function PropertyFeed({
         </p>
         {isSearch && (
           <Link
-            href={clearFiltersHref(pathname, filters.sort)}
+            href={clearHref}
             scroll={false}
             className="mt-4 inline-block font-medium text-emerald-700 hover:underline"
           >
