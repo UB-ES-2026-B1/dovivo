@@ -7,12 +7,15 @@ import { api, HydrateClient } from "~/trpc/server";
 
 /**
  * Public listing (US-09). Loads the first page on the server and hands it to the client feed,
- * which adds "Load more". Wrap it in <Suspense> to show a skeleton while it loads.
+ * which adds "Load more". The page waits for it, so the cards are in the HTML without JavaScript.
  */
 export async function PropertyList({
   filters,
+  sortControl,
 }: {
   filters: PropertyFeedFilters;
+  /** The sort selector (US-11.F1), handed to the feed to show it next to the counter. */
+  sortControl?: React.ReactNode;
 }) {
   const session = await auth();
   // Awaited, not `void`: the first page must be in the cache before the feed renders, so the
@@ -25,7 +28,11 @@ export async function PropertyList({
 
   return (
     <HydrateClient>
-      <PropertyFeed filters={filters} signedIn={!!session} />
+      <PropertyFeed
+        filters={filters}
+        signedIn={!!session}
+        sortControl={sortControl}
+      />
     </HydrateClient>
   );
 }

@@ -2,12 +2,15 @@ import { normalizeSearchText } from "~/lib/search-text";
 import {
   DB_INT_MAX,
   type PropertyFilters,
+  type PropertySort,
+  propertySortSchema,
   propertyTypeSchema,
 } from "~/lib/validators/property";
 
 /**
- * Search filters in the URL (US-10.F2). The query string is the single source of truth: the
- * filter form writes it, the listing pages read it, and a shared link opens the same search.
+ * Search filters and order in the URL (US-10.F2, US-11.F1). The query string is the single source
+ * of truth: the filter form and the sort selector write it, the listing pages read it, and a
+ * shared link opens the same search in the same order.
  *
  * Kept free of React so it can be unit tested. Anything invalid in the URL (a typo, a negative
  * price, text with no letters) is dropped instead of being sent: `property.list` would answer
@@ -28,6 +31,8 @@ export type SearchFormValues = {
   minArea: string;
   maxArea: string;
   parking: boolean;
+  /** Order of the results (US-11). `NEWEST` is the default and is left out of the URL. */
+  sort: PropertySort;
 };
 
 /** The `property.list` filters a search adds; the operation comes from the page (/buy, /rent). */
@@ -43,6 +48,7 @@ export type SearchFilters = Pick<
   | "minAreaM2"
   | "maxAreaM2"
   | "hasParking"
+  | "sort"
 >;
 
 export type RawSearchParams = Record<string, string | string[] | undefined>;
@@ -64,6 +70,31 @@ function wholeNumber(value: string): string {
 function locationText(value: string): string {
   if (value.length > MAX_TEXT_LENGTH) return "";
   return normalizeSearchText(value) === "" ? "" : value;
+}
+
+/** The default order (`property.list` uses it when `sort` is left out). */
+export const DEFAULT_SORT: PropertySort = "NEWEST";
+
+/** Labels of the sort selector, in the order it shows them (US-11.F1). */
+export const SORT_LABELS: Record<PropertySort, string> = {
+  NEWEST: "Newest",
+  PRICE_ASC: "Lowest price",
+  PRICE_DESC: "Highest price",
+  AREA_DESC: "Most m²",
+};
+
+/** How an order is written in the URL: `PRICE_ASC` → `price-asc`. */
+export function sortParam(sort: PropertySort): string {
+  return sort.toLowerCase().replace("_", "-");
+}
+
+/** Reads `?sort=` (`price-asc`, also `PRICE_ASC`). Anything else is the default order. */
+function sortValue(value: string): PropertySort {
+  const upper = value.toUpperCase().replace("-", "_");
+  return (
+    propertySortSchema.options.find((option) => option === upper) ??
+    DEFAULT_SORT
+  );
 }
 
 function propertyType(value: string): PropertyType | "" {
@@ -98,6 +129,7 @@ export function parseSearchParams(raw: RawSearchParams): {
     minArea: wholeNumber(first(raw.minArea)),
     maxArea: wholeNumber(first(raw.maxArea)),
     parking: ["1", "true", "on"].includes(first(raw.parking).toLowerCase()),
+    sort: sortValue(first(raw.sort)),
   };
 
   const filters: SearchFilters = {
@@ -113,6 +145,8 @@ export function parseSearchParams(raw: RawSearchParams): {
     maxAreaM2: toNumber(values.maxArea),
     // Only `true` filters; an unticked box means "don't care".
     hasParking: values.parking || undefined,
+    // The default order is left out, so its query key is the same as before US-11.
+    sort: values.sort === DEFAULT_SORT ? undefined : values.sort,
   };
 
   // Leave out the filters that aren't set, so the query key is the same as without them.
@@ -136,7 +170,10 @@ const URL_KEYS = [
   "maxArea",
 ] as const;
 
-/** Query string for the form values, without `?`. Empty fields are left out. */
+/**
+ * Query string for the form values, without `?`. Empty fields and the default order are left out,
+ * and the order goes last: `city=Reus&parking=1&sort=price-asc`.
+ */
 export function searchQuery(values: SearchFormValues): string {
   const params = new URLSearchParams();
   for (const key of URL_KEYS) {
@@ -145,7 +182,25 @@ export function searchQuery(values: SearchFormValues): string {
       params.set(key, key === "type" ? value.toLowerCase() : value);
   }
   if (values.parking) params.set("parking", "1");
+  if (values.sort !== DEFAULT_SORT) params.set("sort", sortParam(values.sort));
   return params.toString();
+}
+
+/** The same query without the order: what the filters alone ask for. */
+export function filtersQuery(values: SearchFormValues): string {
+  return searchQuery({ ...values, sort: DEFAULT_SORT });
+}
+
+/**
+ * "Clear filters" link: the page with no filters but in the same order, since clearing the
+ * filters doesn't mean the user wants another order.
+ */
+export function clearFiltersHref(
+  pathname: string,
+  sort: PropertySort | undefined,
+): string {
+  if (!sort || sort === DEFAULT_SORT) return pathname;
+  return `${pathname}?${new URLSearchParams({ sort: sortParam(sort) }).toString()}`;
 }
 
 /**
@@ -176,8 +231,8 @@ const SEARCH_FILTER_KEYS = [
 ] as const satisfies readonly (keyof SearchFilters)[];
 
 /**
- * Whether any search filter is set. The operation (/buy, /rent) and the paging don't count:
- * without filters, an empty list is "no homes yet", not "relax your filters".
+ * Whether any search filter is set. The operation (/buy, /rent), the order and the paging don't
+ * count: without filters, an empty list is "no homes yet", not "relax your filters".
  */
 export function hasSearchFilters(filters: Partial<PropertyFilters>): boolean {
   return SEARCH_FILTER_KEYS.some((key) => filters[key] !== undefined);

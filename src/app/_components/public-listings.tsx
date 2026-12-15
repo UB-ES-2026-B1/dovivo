@@ -1,11 +1,10 @@
 import { redirect } from "next/navigation";
-import { Suspense } from "react";
 
 import { ListingTypeTabs } from "~/app/_components/listing-type-tabs";
 import { type PropertyFeedFilters } from "~/app/_components/property-feed";
-import { PropertyGridSkeleton } from "~/app/_components/property-grid";
 import { PropertyList } from "~/app/_components/property-list";
 import { SearchFiltersForm } from "~/app/_components/search-filters-form";
+import { SortSelect } from "~/app/_components/sort-select";
 import {
   parseSearchParams,
   receivedQuery,
@@ -15,8 +14,14 @@ import {
 } from "~/app/_lib/search-filters";
 
 /**
- * Operation selector, search filters and grid, shared by the home page, /buy and /rent
- * (US-09, US-10). The filters come from the URL, so a search can be shared.
+ * Operation selector, search filters, sort selector and grid, shared by the home page, /buy and
+ * /rent (US-09, US-10, US-11). The filters and the order come from the URL, so a search can be
+ * shared.
+ *
+ * The list is not wrapped in <Suspense>: a streamed boundary leaves the skeleton on screen when
+ * JavaScript is off, because the script that swaps in the cards never runs. The first page takes
+ * a few milliseconds, so the page simply waits for it. With JavaScript, a new search or order
+ * keeps the current cards on screen while the new ones load ("Searching…" / "Sorting…").
  */
 export function PublicListings({
   listingType,
@@ -31,7 +36,7 @@ export function PublicListings({
   const { values, filters } = parseSearchParams(searchParams);
   const query = searchQuery(values);
 
-  // Without JavaScript the form sends every field, also the empty ones (`?city=x&minPrice=&…`),
+  // Without JavaScript the forms send every field, also the empty ones (`?city=x&minPrice=&…`),
   // and a link can carry invalid values. Send those to the clean URL, the one that gets shared.
   if (receivedQuery(searchParams) !== query) {
     redirect(query ? `${path}?${query}` : path);
@@ -45,13 +50,10 @@ export function PublicListings({
       <h2 id={RESULTS_HEADING_ID} tabIndex={-1} className="sr-only">
         Search results
       </h2>
-      {/* A new key per search shows the skeleton while the new results load. */}
-      <Suspense
-        key={`${listingType ?? "ALL"}?${query}`}
-        fallback={<PropertyGridSkeleton />}
-      >
-        <PropertyList filters={{ listingType, ...filters }} />
-      </Suspense>
+      <PropertyList
+        filters={{ listingType, ...filters }}
+        sortControl={<SortSelect values={values} />}
+      />
     </section>
   );
 }
