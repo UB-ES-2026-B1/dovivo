@@ -5,21 +5,33 @@ import { z } from "zod";
  * conversation: the widget sends the whole of it on every message.
  */
 export const ASSISTANT_MAX_MESSAGES = 20;
+/** What the user can type in one message. */
 export const ASSISTANT_MAX_MESSAGE_LENGTH = 1000;
+/**
+ * The longest assistant reply the server sends back (`chatWithAssistant` cuts anything longer).
+ * The widget sends the replies again with every message, so the schema must accept them all.
+ */
+export const ASSISTANT_MAX_REPLY_LENGTH = 6000;
 
 export const assistantRoleSchema = z.enum(["user", "assistant"]);
 
-export const assistantMessageSchema = z.object({
-  role: assistantRoleSchema,
-  content: z
+const messageContent = (max: number) =>
+  z
     .string()
     .trim()
     .min(1, "Write a message.")
-    .max(
-      ASSISTANT_MAX_MESSAGE_LENGTH,
-      `Messages must be ${ASSISTANT_MAX_MESSAGE_LENGTH} characters or fewer.`,
-    ),
-});
+    .max(max, `Messages must be ${max} characters or fewer.`);
+
+export const assistantMessageSchema = z.discriminatedUnion("role", [
+  z.object({
+    role: z.literal("user"),
+    content: messageContent(ASSISTANT_MAX_MESSAGE_LENGTH),
+  }),
+  z.object({
+    role: z.literal("assistant"),
+    content: messageContent(ASSISTANT_MAX_REPLY_LENGTH),
+  }),
+]);
 
 export const assistantChatSchema = z.object({
   messages: z

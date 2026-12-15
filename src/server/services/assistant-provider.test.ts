@@ -79,6 +79,21 @@ describe("createAnthropicProvider", () => {
       refused: true,
     });
   });
+
+  it("returns a cut-off answer and warns about it", async () => {
+    create.mockResolvedValue({
+      content: [{ type: "text", text: "First, open" }],
+      stop_reason: "max_tokens",
+    });
+
+    await expect(provider.complete(request)).resolves.toEqual({
+      text: "First, open",
+      refused: false,
+    });
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringContaining("ASSISTANT_MAX_TOKENS"),
+    );
+  });
 });
 
 describe("createOllamaProvider", () => {
@@ -113,6 +128,23 @@ describe("createOllamaProvider", () => {
       options: { num_predict: ASSISTANT_MAX_TOKENS },
     });
     expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("returns a cut-off answer and warns about it", async () => {
+    fetchImpl.mockResolvedValue(
+      Response.json({
+        message: { role: "assistant", content: "First, open" },
+        done_reason: "length",
+      }),
+    );
+
+    await expect(provider.complete(request)).resolves.toEqual({
+      text: "First, open",
+      refused: false,
+    });
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringContaining("ASSISTANT_MAX_TOKENS"),
+    );
   });
 
   it("throws on an HTTP error or an answer without a message", async () => {

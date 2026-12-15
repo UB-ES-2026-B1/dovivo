@@ -5,7 +5,12 @@ import {
   ASSISTANT_SYSTEM_PROMPT,
   CONTACT_MARKER,
   chatWithAssistant,
+  fitReply,
 } from "./assistant";
+import {
+  ASSISTANT_MAX_REPLY_LENGTH,
+  assistantChatSchema,
+} from "~/lib/validators/assistant";
 import { ASSISTANT_FAQ } from "./assistant-faq";
 import { type AssistantProvider } from "./assistant-provider";
 import { type PropertyCard } from "./property-card";
@@ -73,6 +78,27 @@ describe("chatWithAssistant", () => {
     expect(result.suggestContact).toBe(true);
     expect(result.reply).not.toBe("");
     expect(result.reply).not.toContain(CONTACT_MARKER);
+  });
+
+  it("cuts a reply too long to be sent back, so the conversation can go on", async () => {
+    complete.mockResolvedValue({
+      text: "- step ".repeat(ASSISTANT_MAX_REPLY_LENGTH),
+      refused: false,
+    });
+
+    const { reply } = await chat();
+
+    expect(reply.length).toBeLessThanOrEqual(ASSISTANT_MAX_REPLY_LENGTH);
+    expect(reply.endsWith("…")).toBe(true);
+    expect(
+      assistantChatSchema.safeParse({
+        messages: [
+          ...input.messages,
+          { role: "assistant", content: reply },
+          { role: "user", content: "Thanks, and then?" },
+        ],
+      }).success,
+    ).toBe(true);
   });
 
   it("answers a generic reply and suggests contact when the model refuses", async () => {
@@ -164,5 +190,23 @@ describe("chatWithAssistant", () => {
       expect(result.listings).toEqual([flat]);
       expect(result.reply).not.toBe("");
     });
+  });
+});
+
+describe("fitReply", () => {
+  it("keeps a reply that fits", () => {
+    const text = "a".repeat(ASSISTANT_MAX_REPLY_LENGTH);
+    expect(fitReply(text)).toBe(text);
+  });
+
+  it("cuts a longer one at a space and adds an ellipsis", () => {
+    const reply = fitReply("word ".repeat(ASSISTANT_MAX_REPLY_LENGTH));
+    expect(reply.length).toBeLessThanOrEqual(ASSISTANT_MAX_REPLY_LENGTH);
+    expect(reply).toMatch(/word…$/);
+  });
+
+  it("cuts a reply without spaces at the limit", () => {
+    const reply = fitReply("a".repeat(ASSISTANT_MAX_REPLY_LENGTH + 10));
+    expect(reply).toHaveLength(ASSISTANT_MAX_REPLY_LENGTH);
   });
 });
