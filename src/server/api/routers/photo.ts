@@ -24,6 +24,8 @@ import {
 } from "~/server/services/photo-processing";
 import {
   getPhotoStorage,
+  PHOTO_IO_TIMEOUT_MS,
+  PHOTO_TRANSACTION_TIMEOUT_MS,
   type PhotoStorage,
 } from "~/server/services/photo-storage";
 import { withPhotoUrls } from "~/server/services/property-card";
@@ -51,7 +53,7 @@ import {
 
 // Narrow views of the client, so the helpers accept both `ctx.db` and a transaction.
 type ImageDelegate = AppPrismaClient["propertyImage"];
-type OwnerDb = { property: Pick<AppPrismaClient["property"], "findUnique"> };
+type ListingOwner = { ownerId: string; deletedAt: Date | null };
 type GalleryDb = { propertyImage: Pick<ImageDelegate, "findMany"> };
 type PositionsDb = {
   propertyImage: Pick<ImageDelegate, "updateMany" | "update">;
@@ -70,15 +72,7 @@ function requireStorage(): PhotoStorage {
 }
 
 /** NOT_FOUND if the listing is missing or deleted, FORBIDDEN if it belongs to someone else. */
-async function assertOwnsProperty(
-  db: OwnerDb,
-  propertyId: string,
-  userId: string,
-) {
-  const property = await db.property.findUnique({
-    where: { id: propertyId },
-    select: { ownerId: true, deletedAt: true },
-  });
+function checkOwner(property: ListingOwner | null | undefined, userId: string) {
   if (!property || property.deletedAt) {
     throw new TRPCError({ code: "NOT_FOUND" });
   }
@@ -87,13 +81,27 @@ async function assertOwnsProperty(
   }
 }
 
+async function assertOwnsProperty(
+  db: AppPrismaClient,
+  propertyId: string,
+  userId: string,
+) {
+  const property = await db.property.findUnique({
+    where: { id: propertyId },
+    select: { ownerId: true, deletedAt: true },
+  });
+  checkOwner(property, userId);
+}
+
 /**
  * Locks the listing's row until the transaction ends. Two uploads confirmed at once (e.g. several
  * files chosen together) would otherwise read the same count and both take the same position, or
  * both become the cover; two deletes would each renumber a photo the other just removed.
  */
-async function lockProperty(tx: LockDb, propertyId: string) {
-  await tx.$queryRaw`SELECT 1 FROM "Property" WHERE "id" = ${propertyId} FOR UPDATE`;
+async function lockProperty(tx: LockDb, propertyId: string, userId: string) {
+  const [property] = await tx.$queryRaw<ListingOwner[]>`
+    SELECT "ownerId", "deletedAt" FROM "Property" WHERE "id" = ${propertyId} FOR UPDATE`;
+  checkOwner(property, userId);
 }
 
 function tooManyPhotos() {
@@ -226,9 +234,9 @@ export const photoRouter = createTRPCRouter({
           message: "The photo hasn't been uploaded yet.",
         });
       }
-      /** A file that can never be accepted: discard everything of this upload. */
+      /** No files published yet: a parallel confirmation may own the display keys. */
       const refuse = async (error: TRPCError): Promise<never> => {
-        await removeFiles(storage, [key, displayKey, thumbnailKey]);
+        await removeFiles(storage, [key]);
         throw error;
       };
       if (sizeBytes > MAX_PHOTO_BYTES) {
@@ -252,54 +260,75 @@ export const photoRouter = createTRPCRouter({
         throw error;
       }
 
-      // Published under their own keys: the signed upload URL can only ever write `key`.
-      await storage.upload(displayKey, processed.display, processed.mimeType);
-      await storage.upload(thumbnailKey, processed.thumbnail, "image/webp");
-
       let image;
+      let publishing = false;
       try {
-        image = await ctx.db.$transaction(async (tx) => {
-          await lockProperty(tx, propertyId);
+        image = await ctx.db.$transaction(
+          async (tx) => {
+            const deadline = AbortSignal.timeout(PHOTO_IO_TIMEOUT_MS);
+            await lockProperty(tx, propertyId, ctx.session.user.id);
 
-          // Inside the lock: confirmed by a parallel call with the same key while we processed.
-          const registered = await tx.propertyImage.findFirst({
-            where: { propertyId, url: displayKey },
-            select: publicImageSelect,
-          });
-          if (registered) return registered;
+            // Inside the lock: confirmed by a parallel call with the same key while we processed.
+            const registered = await tx.propertyImage.findFirst({
+              where: { propertyId, url: displayKey },
+              select: publicImageSelect,
+            });
+            if (registered) return registered;
 
-          const count = await tx.propertyImage.count({ where: { propertyId } });
-          if (count >= MAX_PHOTOS_PER_PROPERTY) throw tooManyPhotos();
-          const hasCover =
-            count > 0 &&
-            (await tx.propertyImage.count({
-              where: { propertyId, isCover: true },
-            })) > 0;
+            const count = await tx.propertyImage.count({
+              where: { propertyId },
+            });
+            if (count >= MAX_PHOTOS_PER_PROPERTY) throw tooManyPhotos();
+            const hasCover =
+              count > 0 &&
+              (await tx.propertyImage.count({
+                where: { propertyId, isCover: true },
+              })) > 0;
 
-          return tx.propertyImage.create({
-            data: {
-              propertyId,
-              url: displayKey,
-              thumbnailUrl: thumbnailKey,
-              alt: input.alt ?? null,
-              mimeType: processed.mimeType,
-              sizeBytes,
-              width: processed.width,
-              height: processed.height,
-              // Positions have no gaps and the listing is locked, so the next one is the count.
-              position: count,
-              // The first photo becomes the cover.
-              isCover: !hasCover,
-            },
-            select: publicImageSelect,
-          });
-        });
+            // Account deletion takes this same lock before collecting keys. Publish
+            // only while holding it, so a late confirm cannot recreate deleted files.
+            publishing = true;
+            await storage.upload(
+              displayKey,
+              processed.display,
+              processed.mimeType,
+              deadline,
+            );
+            await storage.upload(
+              thumbnailKey,
+              processed.thumbnail,
+              "image/webp",
+              deadline,
+            );
+
+            return tx.propertyImage.create({
+              data: {
+                propertyId,
+                url: displayKey,
+                thumbnailUrl: thumbnailKey,
+                alt: input.alt ?? null,
+                mimeType: processed.mimeType,
+                sizeBytes,
+                width: processed.width,
+                height: processed.height,
+                // Positions have no gaps and the listing is locked, so the next one is the count.
+                position: count,
+                // The first photo becomes the cover.
+                isCover: !hasCover,
+              },
+              select: publicImageSelect,
+            });
+          },
+          { timeout: PHOTO_TRANSACTION_TIMEOUT_MS },
+        );
       } catch (error) {
-        if (error instanceof TRPCError) return refuse(error);
+        if (error instanceof TRPCError && error.code === "BAD_REQUEST") {
+          return refuse(error);
+        }
 
         // Not expected with the lock, but if it happens the upload is kept so `confirm` can be
         // called again; only the generated files go (they are made again on the next try).
-        await removeFiles(storage, [displayKey, thumbnailKey]);
+        if (publishing) await removeFiles(storage, [displayKey, thumbnailKey]);
         if (isUniqueViolation(error)) {
           throw new TRPCError({
             code: "CONFLICT",
@@ -322,7 +351,7 @@ export const photoRouter = createTRPCRouter({
       await assertOwnsProperty(ctx.db, propertyId, ctx.session.user.id);
 
       return ctx.db.$transaction(async (tx) => {
-        await lockProperty(tx, propertyId);
+        await lockProperty(tx, propertyId, ctx.session.user.id);
         const images = await tx.propertyImage.findMany({
           where: { propertyId },
           select: { id: true },
@@ -377,7 +406,7 @@ export const photoRouter = createTRPCRouter({
       await assertOwnsProperty(ctx.db, image.propertyId, ctx.session.user.id);
 
       const remaining = await ctx.db.$transaction(async (tx) => {
-        await lockProperty(tx, image.propertyId);
+        await lockProperty(tx, image.propertyId, ctx.session.user.id);
 
         // Already deleted by a parallel call while we waited for the lock.
         const { count } = await tx.propertyImage.deleteMany({

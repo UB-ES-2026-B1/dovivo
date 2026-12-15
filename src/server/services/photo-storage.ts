@@ -29,13 +29,23 @@ export type PhotoStorage = {
   /** Size in bytes of an uploaded object, or `null` if it doesn't exist. */
   sizeOf(key: string): Promise<number | null>;
   download(key: string): Promise<Buffer>;
-  upload(key: string, body: Buffer, contentType: string): Promise<void>;
-  /** Deletes the objects; missing ones are ignored. */
+  upload(
+    key: string,
+    body: Buffer,
+    contentType: string,
+    abortSignal: AbortSignal,
+  ): Promise<void>;
+  /** Deletes the objects; missing ones are ignored, partial failures reject. */
   remove(keys: string[]): Promise<void>;
 };
 
 /** Time the browser has to start the upload after asking for the URL. */
 export const UPLOAD_URL_TTL_SECONDS = 5 * 60;
+const MAX_DELETE_OBJECTS = 1000;
+
+// Leave time for transaction commit or rollback before Prisma releases the locks.
+export const PHOTO_IO_TIMEOUT_MS = 20_000;
+export const PHOTO_TRANSACTION_TIMEOUT_MS = 30_000;
 
 export function createS3PhotoStorage(client: S3Client, bucket: string) {
   return {
@@ -83,7 +93,8 @@ export function createS3PhotoStorage(client: S3Client, bucket: string) {
       return Buffer.from(await object.Body.transformToByteArray());
     },
 
-    async upload(key, body, contentType) {
+    async upload(key, body, contentType, abortSignal) {
+      abortSignal.throwIfAborted();
       await client.send(
         new PutObjectCommand({
           Bucket: bucket,
@@ -93,17 +104,25 @@ export function createS3PhotoStorage(client: S3Client, bucket: string) {
           // Keys are never reused (a new uuid per photo), so browsers and CDNs can keep them.
           CacheControl: "public, max-age=31536000, immutable",
         }),
+        { abortSignal },
       );
     },
 
     async remove(keys) {
-      if (keys.length === 0) return;
-      await client.send(
-        new DeleteObjectsCommand({
-          Bucket: bucket,
-          Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
-        }),
-      );
+      const abortSignal = AbortSignal.timeout(PHOTO_IO_TIMEOUT_MS);
+      for (let i = 0; i < keys.length; i += MAX_DELETE_OBJECTS) {
+        abortSignal.throwIfAborted();
+        const batch = keys.slice(i, i + MAX_DELETE_OBJECTS);
+        const result = await client.send(
+          new DeleteObjectsCommand({
+            Bucket: bucket,
+            Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
+          }),
+          { abortSignal },
+        );
+        // S3 can return HTTP 200 and per-key failures, even in quiet mode.
+        if (result.Errors?.length) throw new Error("Photo deletion failed.");
+      }
     },
   } satisfies PhotoStorage;
 }

@@ -22,8 +22,8 @@
 The backend talks the S3 API (`@aws-sdk/client-s3`), configured with `S3_*` env vars
 (`.env.example`, `src/env.js`). The same code works with AWS S3, Cloudflare R2 or another
 S3-compatible service, so the choice of provider for staging is a devops decision, not a code
-change. The variables are optional: without them the app works and only the photo procedures
-answer `INTERNAL_SERVER_ERROR` ("Photo storage is not configured.").
+change. The variables are optional: without them photo procedures answer `INTERNAL_SERVER_ERROR`
+("Photo storage is not configured.") and accounts with stored files cannot be deleted (see below).
 
 Locally, `pnpm storage:up` starts **RustFS** (S3-compatible) in Docker Compose and
 `pnpm storage:setup` creates the bucket with public reads, CORS and the lifecycle rule for
@@ -85,6 +85,22 @@ lock the listing's row (`SELECT ... FOR UPDATE`) in their transaction, so change
 listing's photos run one after another: uploads confirmed in parallel get consecutive positions,
 only one becomes the cover, and the 15 limit holds.
 
+### Account deletion (US-07)
+
+`user.deleteAccount` locks the session user first, preventing new listings from referencing
+it, then locks **all** its listings in id order. `confirm` processes the upload outside the
+lock, but checks ownership again and writes both published files under the listing lock.
+If account deletion wins, there is no listing left to publish to. If `confirm` wins, the
+next query after locking sees the new image (PostgreSQL `READ COMMITTED`).
+
+Before the cascade, collect the distinct `url` and `thumbnailUrl` keys of every owned listing,
+including drafts and soft deletes. Only direct files under the matching `properties/<id>/`
+prefix qualify; external URLs never go to storage. Pending `uploads/` still expire by lifecycle.
+Stage the database changes, then delete files in batches of at most 1,000 **before commit**.
+Even an HTTP 200 response can contain `Errors` for individual keys. Missing configuration
+when keys exist, request failures or partial failures abort the transaction. This preserves
+the account and the full key set so the user can retry; S3 ignores missing objects.
+
 ## Consequences
 
 **Positive**
@@ -101,9 +117,10 @@ only one becomes the cover, and the 15 limit holds.
   them. Every bucket (staging, production) needs that rule: run `pnpm storage:setup` with its
   `S3_*` values, or add it in the provider's dashboard (prefix `uploads/`, expire after 1 day).
   The upload rate limit is in memory, per instance (same limitation as in ADR 0002).
-- Files are deleted from the storage only by `property.photos.delete`. Hard-deleting a listing
-  or an account (cascade) leaves its files: whoever implements US-07 (delete account) must
-  delete them (contract §5).
+- Storage cannot roll back: on a partial failure or failed commit some photos can already be
+  missing until the user retries account deletion. The transaction holds locks during storage
+  I/O (30 s transaction timeout, 20 s storage deadline for all batches). This avoids a queue
+  for the MVP; very large accounts or slow buckets may need a durable cleanup worker later.
 - Staging needs a bucket, its keys in the App Service settings and CORS for the staging origin
   (`S3_CORS_ORIGINS` + `pnpm storage:setup`, or the provider's dashboard).
 - The full Docker Compose stack (`docker compose up`) doesn't wire the app to the local storage:
