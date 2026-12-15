@@ -1,12 +1,14 @@
 import { type UserPreference } from "@prisma/client";
 
 import {
+  preferenceProvincesSchema,
   setPreferenceSchema,
   type SetPreferenceInput,
 } from "~/lib/validators/preference";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
+import { listPropertyProvinces } from "~/server/services/property-list";
 
-/** Both procedures return filters ready for property.list, without user or storage metadata. */
+/** Get and set return filters ready for property.list, without user or storage metadata. */
 function toFilters(row: UserPreference | null): SetPreferenceInput {
   return {
     listingType: row?.listingType ?? undefined,
@@ -21,6 +23,10 @@ function toFilters(row: UserPreference | null): SetPreferenceInput {
 }
 
 export const preferenceRouter = createTRPCRouter({
+  provinces: protectedProcedure
+    .input(preferenceProvincesSchema)
+    .query(({ ctx, input }) => listPropertyProvinces(ctx.db, input)),
+
   get: protectedProcedure.query(async ({ ctx }) => {
     const row = await ctx.db.userPreference.findUnique({
       where: { userId: ctx.session.user.id },

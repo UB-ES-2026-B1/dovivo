@@ -1,6 +1,20 @@
-import { type z } from "zod";
+import { z } from "zod";
 
 import { propertyFiltersSchema } from "./property";
+
+export const preferenceProvincesSchema = z
+  .object({
+    limit: z.number().int().min(1).max(50).default(50),
+    cursor: propertyFiltersSchema.shape.province,
+  })
+  .strict();
+
+export type PreferenceProvincesInput = z.input<
+  typeof preferenceProvincesSchema
+>;
+export type PreferenceProvincesParams = z.output<
+  typeof preferenceProvincesSchema
+>;
 
 /** A full replacement: reject unknown fields rather than silently clearing a misspelled one. */
 export const setPreferenceSchema = propertyFiltersSchema

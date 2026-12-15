@@ -40,7 +40,8 @@ alt, width, height }`, or `null` if the listing has no photos). The cover is the
 - **Search filters (US-10)**: every filter of `property.list` is optional and they combine with AND:
   `listingType`, `propertyType`, `minPriceCents` / `maxPriceCents`, `minBedrooms`, `minBathrooms`,
   `minAreaM2` / `maxAreaM2` (bounds included), `hasParking` (only `true` filters: `false` or missing
-  means "don't care"), `city` and `neighborhood`. A minimum of `0` means "no minimum". Listings
+  means "don't care"), `city` and `neighborhood`. For `province` and `propertyTypes`, see
+  [Search preferences](#search-preferences-us-15). A minimum of `0` means "no minimum". Listings
   without m² (or bathrooms) are left out only when an area (or bathrooms) filter is sent. A minimum
   above the maximum is not an error, it just returns nothing. `city` / `neighborhood` must contain a
   letter or number (`"."` is a 400). `total` is the number of listings matching the filters across
@@ -318,9 +319,22 @@ fields are optional. Unknown keys (including `userId`) and invalid values give `
   over `propertyTypes` if both are present.
 - `minPriceCents`, `maxPriceCents`, `minBedrooms`, `minAreaM2`: integers from 0 to `DB_INT_MAX`.
   When saving preferences the minimum price cannot exceed the maximum (error on `maxPriceCents`).
-- `city` and `province`: trimmed, nonblank names up to 100 characters. City uses the US-10
-  normalization. Province matches the whole name ignoring case, but accents matter; use the
-  spelling from the listing. Pattern characters `%`, `_` and `\` are rejected in `province`.
+- `city` and `province`: trimmed names up to 100 characters containing a letter or number.
+  City uses the US-10 normalization. `property.list` compares `province` by exact equality:
+  `Málaga`, `Malaga` and `málaga` are separate values. This lets PostgreSQL use the province
+  index and avoids pattern matching. `%`, `_` and `\` are still rejected in province filters.
+
+For the province dropdown (#222), call `preference.provinces({ limit?, cursor? })` with a
+session. Start with `{}` (`limit` defaults to 50, integer 1–50). It returns
+`{ items: string[], nextCursor: string | undefined }`: distinct province names in ascending
+database order from `PUBLISHED`, non-deleted listings across both sale and rent. Only exact
+values accepted by the filter are included. Pass `nextCursor` back unchanged as `cursor`
+until it is `undefined`. Invalid inputs give `BAD_REQUEST`.
+
+Use each name verbatim as the option value for `preference.set` and `property.list`; omit
+`province` for any province. The list is live. Keep a saved selection visible and removable
+even if its last listing disappears or its page hasn't loaded yet. `set` validates the name
+without requiring a current listing, so editing other preferences still works.
 
 Apply defaults only on a signed-in user's initial, unfiltered visit. For example, on the server:
 

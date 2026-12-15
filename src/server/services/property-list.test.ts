@@ -116,7 +116,7 @@ describe("listPropertyCards", () => {
       status: "PUBLISHED",
       deletedAt: null,
       propertyType: { in: filters.propertyTypes },
-      province: { equals: "Girona", mode: "insensitive" },
+      province: "Girona",
       priceCents: {},
     };
     const first = await list(filters);

@@ -129,7 +129,7 @@ export const propertyFiltersSchema = z.object({
     .optional(),
   // City and neighbourhood match ignoring case and accents ("sant marti" finds "Sant Martí").
   city: searchableText(z.string().trim().min(1).max(100)).optional(),
-  // Province uses case-insensitive equality (PostgreSQL ILIKE), so reject pattern characters.
+  // Province options must round-trip unchanged through preferences and exact listing filters.
   province: z
     .string()
     .trim()
