@@ -92,6 +92,8 @@ jobs:
           tags: |
             ${{ env.IMAGE }}:${{ github.sha }}
             ${{ env.IMAGE }}:staging
+          # Reported by /api/health, so the smoke test can tell the new container from the old one.
+          build-args: APP_VERSION=${{ github.sha }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -118,15 +120,21 @@ jobs:
           WEBHOOK_URL: ${{ secrets.AZURE_WEBHOOK_URL }}
         run: curl --fail --silent --show-error -X POST "$WEBHOOK_URL"
 
+      # The webhook is asynchronous: Azure pulls the image and restarts the container later, and
+      # until then the old container keeps answering 200. Wait until /api/health reports this
+      # run's commit, so a failed pull (e.g. ImagePullUnauthorizedFailure) fails the job.
       - name: Smoke test /api/health
         env:
           URL: ${{ env.STAGING_URL }}/api/health
+          EXPECTED: ${{ github.sha }}
         run: |
-          for i in $(seq 1 30); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "$URL" || true)
-            echo "attempt $i: HTTP $code"
-            if [ "$code" = "200" ]; then exit 0; fi
+          for i in $(seq 1 60); do
+            response=$(curl -s --max-time 10 -w '\n%{http_code}' "$URL" || true)
+            code=$(printf '%s\n' "$response" | tail -n 1)
+            version=$(printf '%s\n' "$response" | sed '$d' | jq -r '.version // empty' 2>/dev/null || true)
+            echo "attempt $i: HTTP ${code:-000}, version ${version:-unknown}"
+            if [ "$code" = "200" ] && [ "$version" = "$EXPECTED" ]; then exit 0; fi
             sleep 10
           done
-          echo "Staging did not become healthy in time" >&2
+          echo "Staging is not serving $EXPECTED after 10 minutes (did Azure pull the new image?)" >&2
           exit 1
