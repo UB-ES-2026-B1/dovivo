@@ -193,10 +193,11 @@ sizeBytes: file.size }` returns `{ key, uploadUrl, headers, expiresAt }`. A wron
    file is discarded: start again from step 1. Calling `confirm` twice with the same key returns
    the same photo, so it is safe to retry after a network error.
 
-Several files can be uploaded and confirmed in parallel (e.g. with `Promise.all`): the server
-confirms the photos of a listing one after another, so they get consecutive positions and only
-the first one becomes the cover. `confirm` doesn't answer `CONFLICT` in normal use; if it ever
-does, the upload is kept and calling `confirm` again with the same key works.
+Several files can be uploaded and confirmed in parallel (e.g. with `Promise.all`). The server
+processes and uploads the copies before locking the listing to register each photo. This gives
+them consecutive positions and only the first one becomes the cover. Concurrent calls with the
+same key share one gallery entry; always use the URLs returned by the API. If `confirm` returns
+`CONFLICT` or a storage request fails, retry with the same upload key.
 
 - `api.property.photos.update.useMutation()` with `{ propertyId, order?, coverImageId? }`:
   `order` lists **every** photo id of the listing once, in the new order; `coverImageId` marks
