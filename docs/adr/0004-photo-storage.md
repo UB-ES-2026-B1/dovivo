@@ -45,14 +45,23 @@ possible with a signed URL.
    that listing. The server downloads the file and with **sharp**:
    - checks the real content is JPG/PNG (not the declared type), at most 5 MB and 40 MP;
    - saves a re-encoded copy (upright from EXIF, ≤ 1920 px, **no metadata**: EXIF can carry GPS
-     and camera data) as `properties/<propertyId>/<uuid>-display.<jpg|png>`;
+     and camera data) as `properties/<propertyId>/<uuid>-<attempt>-display.<jpg|png>`;
    - makes a WebP thumbnail inside 640×480 for the cards (US-18.B2),
-     `properties/<propertyId>/<uuid>-thumb.webp`.
+     `properties/<propertyId>/<uuid>-<attempt>-thumb.webp`.
 
-   Then it creates the `PropertyImage` at the next position (the first photo becomes the cover)
-   and deletes the upload. The published files never share a key with the upload, so the signed
-   URL, still valid for a few minutes, can't replace them with an unprocessed file. An invalid
-   file is deleted from the storage.
+   The two `PUT`s share a 20 s deadline starting immediately before the first upload. Both finish
+   **before** the database transaction starts. Under the listing lock, `confirm` checks ownership
+   again, looks for a duplicate and enforces the limit before inserting the `PropertyImage` at
+   the next position (the first photo becomes the cover). All storage cleanup runs outside the
+   transaction. The signed URL can only replace the browser upload, which is deleted after
+   registration or if the file is invalid.
+
+   The upload UUID and extension identify the photo, including older keys without `<attempt>`.
+   Each attempt gets its own random UUID so two requests can neither overwrite each other's
+   copies nor delete them on failure. A duplicate returns the registered photo and discards its
+   own copies. On a failed `PUT` or rollback, remove both attempted keys, keeping the browser
+   upload for retry unless the listing is gone or full. If commit status is uncertain, check
+   the saved key before deleting anything.
 
 ### Uploads never confirmed (#108)
 
@@ -88,10 +97,9 @@ only one becomes the cover, and the 15 limit holds.
 ### Account deletion (US-07)
 
 `user.deleteAccount` locks the session user first, preventing new listings from referencing
-it, then locks **all** its listings in id order. `confirm` processes the upload outside the
-lock, but checks ownership again and writes both published files under the listing lock.
-If account deletion wins, there is no listing left to publish to. If `confirm` wins, the
-next query after locking sees the new image (PostgreSQL `READ COMMITTED`).
+it, then locks **all** its listings in id order. If account deletion wins the listing lock,
+`confirm` finds no listing and removes its generated pair and the original upload. If `confirm`
+wins, the next query after locking sees the new image (PostgreSQL `READ COMMITTED`).
 
 Before the cascade, collect the distinct `url` and `thumbnailUrl` keys of every owned listing,
 including drafts and soft deletes. Only direct files under the matching `properties/<id>/`
@@ -112,14 +120,16 @@ the account and the full key set so the user can retry; S3 ignores missing objec
 
 **Negative / trade-offs**
 
-- `confirm` downloads and processes each photo (a few hundred ms, ≤ 5 MB in memory).
+- `confirm` downloads and processes each photo (a few hundred ms, ≤ 5 MB in memory). Concurrent
+  retries can upload redundant copies. Cleanup is best effort: a crash, failed deletion or
+  unverifiable commit can leave unreferenced files under `properties/`, outside the lifecycle rule.
 - Uploads never confirmed stay in the bucket for 1-2 days, until the lifecycle rule deletes
   them. Every bucket (staging, production) needs that rule: run `pnpm storage:setup` with its
   `S3_*` values, or add it in the provider's dashboard (prefix `uploads/`, expire after 1 day).
   The upload rate limit is in memory, per instance (same limitation as in ADR 0002).
 - Storage cannot roll back: on a partial failure or failed commit some photos can already be
-  missing until the user retries account deletion. The transaction holds locks during storage
-  I/O (30 s transaction timeout, 20 s storage deadline for all batches). This avoids a queue
+  missing until the user retries account deletion. Only the account deletion transaction holds
+  locks during storage I/O (30 s transaction timeout, 20 s deadline for all batches). This avoids a queue
   for the MVP; very large accounts or slow buckets may need a durable cleanup worker later.
 - Staging needs a bucket, its keys in the App Service settings and CORS for the staging origin
   (`S3_CORS_ORIGINS` + `pnpm storage:setup`, or the provider's dashboard).

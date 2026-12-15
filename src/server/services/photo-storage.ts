@@ -43,8 +43,9 @@ export type PhotoStorage = {
 export const UPLOAD_URL_TTL_SECONDS = 5 * 60;
 const MAX_DELETE_OBJECTS = 1000;
 
-// Leave time for transaction commit or rollback before Prisma releases the locks.
+// One deadline per pair of uploads or set of delete batches.
 export const PHOTO_IO_TIMEOUT_MS = 20_000;
+// Confirm may wait for account deletion to release the listing lock.
 export const PHOTO_TRANSACTION_TIMEOUT_MS = 30_000;
 
 export function createS3PhotoStorage(client: S3Client, bucket: string) {

@@ -12,11 +12,10 @@ import {
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { type AppPrismaClient } from "~/server/db-omit";
 import {
-  displayKeyFor,
   isPhotoKeyOf,
   isStorageKey,
   newPhotoKey,
-  thumbnailKeyFor,
+  newPhotoPublication,
 } from "~/server/services/photo-keys";
 import {
   InvalidPhotoError,
@@ -199,8 +198,8 @@ export const photoRouter = createTRPCRouter({
     }),
 
   /**
-   * Step 2: registers the uploaded file. Uploads can be confirmed in parallel (they are serialised
-   * per listing), and calling it twice with the same key returns the same photo.
+   * Step 2: process and upload in parallel across requests. Only registration is serialised
+   * per listing, and calling it twice with the same key returns the same photo.
    */
   confirm: protectedProcedure
     .input(confirmPhotoSchema)
@@ -215,13 +214,13 @@ export const photoRouter = createTRPCRouter({
           message: "Unknown upload. Ask for a new upload URL.",
         });
       }
-      const displayKey = displayKeyFor(key);
-      const thumbnailKey = thumbnailKeyFor(key);
-      const findRegistered = () =>
-        ctx.db.propertyImage.findFirst({
-          where: { propertyId, url: displayKey },
-          select: publicImageSelect,
-        });
+      const { displayKey, thumbnailKey, displayFilter } =
+        newPhotoPublication(key);
+      const registration = {
+        where: { propertyId, url: displayFilter },
+        select: publicImageSelect,
+      };
+      const findRegistered = () => ctx.db.propertyImage.findFirst(registration);
 
       // Already confirmed (e.g. the first answer was lost): return the photo again.
       const existing = await findRegistered();
@@ -229,12 +228,14 @@ export const photoRouter = createTRPCRouter({
 
       const sizeBytes = await storage.sizeOf(key);
       if (sizeBytes === null) {
+        // A parallel confirm can commit and delete the upload between our lookup and HEAD.
+        const registered = await findRegistered();
+        if (registered) return withPhotoUrls(registered);
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: "The photo hasn't been uploaded yet.",
         });
       }
-      /** No files published yet: a parallel confirmation may own the display keys. */
       const refuse = async (error: TRPCError): Promise<never> => {
         await removeFiles(storage, [key]);
         throw error;
@@ -257,22 +258,36 @@ export const photoRouter = createTRPCRouter({
             new TRPCError({ code: "BAD_REQUEST", message: error.message }),
           );
         }
+        // The same race can happen between HEAD and GET.
+        const registered = await findRegistered();
+        if (registered) return withPhotoUrls(registered);
         throw error;
       }
 
       let image;
-      let publishing = false;
+      let insertCompleted = false;
+      const generated = [displayKey, thumbnailKey];
       try {
+        // Both PUTs share a deadline. Neither uses a pool connection or the listing lock.
+        const deadline = AbortSignal.timeout(PHOTO_IO_TIMEOUT_MS);
+        await storage.upload(
+          displayKey,
+          processed.display,
+          processed.mimeType,
+          deadline,
+        );
+        await storage.upload(
+          thumbnailKey,
+          processed.thumbnail,
+          "image/webp",
+          deadline,
+        );
+
         image = await ctx.db.$transaction(
           async (tx) => {
-            const deadline = AbortSignal.timeout(PHOTO_IO_TIMEOUT_MS);
             await lockProperty(tx, propertyId, ctx.session.user.id);
 
-            // Inside the lock: confirmed by a parallel call with the same key while we processed.
-            const registered = await tx.propertyImage.findFirst({
-              where: { propertyId, url: displayKey },
-              select: publicImageSelect,
-            });
+            const registered = await tx.propertyImage.findFirst(registration);
             if (registered) return registered;
 
             const count = await tx.propertyImage.count({
@@ -285,23 +300,7 @@ export const photoRouter = createTRPCRouter({
                 where: { propertyId, isCover: true },
               })) > 0;
 
-            // Account deletion takes this same lock before collecting keys. Publish
-            // only while holding it, so a late confirm cannot recreate deleted files.
-            publishing = true;
-            await storage.upload(
-              displayKey,
-              processed.display,
-              processed.mimeType,
-              deadline,
-            );
-            await storage.upload(
-              thumbnailKey,
-              processed.thumbnail,
-              "image/webp",
-              deadline,
-            );
-
-            return tx.propertyImage.create({
+            const created = await tx.propertyImage.create({
               data: {
                 propertyId,
                 url: displayKey,
@@ -318,17 +317,42 @@ export const photoRouter = createTRPCRouter({
               },
               select: publicImageSelect,
             });
+            insertCompleted = true;
+            return created;
           },
           { timeout: PHOTO_TRANSACTION_TIMEOUT_MS },
         );
       } catch (error) {
-        if (error instanceof TRPCError && error.code === "BAD_REQUEST") {
-          return refuse(error);
+        // A lost commit acknowledgement can mean COMMIT is still in flight. Wait for the
+        // original lock to release before checking the row; keep the pair if we can't tell.
+        if (insertCompleted) {
+          let registered;
+          try {
+            await lockProperty(ctx.db, propertyId, ctx.session.user.id);
+            registered = await findRegistered();
+          } catch (lookupError) {
+            console.error(
+              "[photos] could not verify commit",
+              generated,
+              lookupError,
+            );
+            throw error;
+          }
+          if (registered?.url === displayKey) {
+            await removeFiles(storage, [key]);
+            return withPhotoUrls(registered);
+          }
         }
 
-        // Not expected with the lock, but if it happens the upload is kept so `confirm` can be
-        // called again; only the generated files go (they are made again on the next try).
-        if (publishing) await removeFiles(storage, [displayKey, thumbnailKey]);
+        // Even a failed PUT may have written its object. These keys belong only to this attempt.
+        // Keep the browser upload for retries unless the gallery is full or the listing is gone.
+        const discardUpload =
+          error instanceof TRPCError &&
+          (error.code === "BAD_REQUEST" || error.code === "NOT_FOUND");
+        await removeFiles(
+          storage,
+          discardUpload ? [...generated, key] : generated,
+        );
         if (isUniqueViolation(error)) {
           throw new TRPCError({
             code: "CONFLICT",
@@ -338,8 +362,11 @@ export const photoRouter = createTRPCRouter({
         throw error;
       }
 
-      // The browser's file isn't needed any more (and may still carry EXIF data).
-      await removeFiles(storage, [key]);
+      // A parallel confirm won if the row points to another pair. Drop only our unused copies.
+      await removeFiles(
+        storage,
+        image.url === displayKey ? [key] : [...generated, key],
+      );
       return withPhotoUrls(image);
     }),
 
