@@ -1,6 +1,9 @@
 import { TRPCError } from "@trpc/server";
 
-import { type AssistantChatInput } from "~/lib/validators/assistant";
+import {
+  ASSISTANT_MAX_REPLY_LENGTH,
+  type AssistantChatInput,
+} from "~/lib/validators/assistant";
 import { ASSISTANT_FAQ } from "./assistant-faq";
 import { type AssistantProvider } from "./assistant-provider";
 import { createSearchListingsTool } from "./assistant-search";
@@ -38,6 +41,17 @@ them: you only explain and search. Never invent features, prices, listings, rule
 <faq>
 ${ASSISTANT_FAQ}
 </faq>`;
+
+/**
+ * The reply as the widget may send it back: never longer than `ASSISTANT_MAX_REPLY_LENGTH`, or the
+ * next message of the conversation would be rejected. Cut at a space, with an ellipsis.
+ */
+export function fitReply(text: string): string {
+  if (text.length <= ASSISTANT_MAX_REPLY_LENGTH) return text;
+  const head = text.slice(0, ASSISTANT_MAX_REPLY_LENGTH - 1);
+  const lastSpace = head.search(/\s\S*$/);
+  return `${(lastSpace > 0 ? head.slice(0, lastSpace) : head).trimEnd()}…`;
+}
 
 const REFUSED_REPLY =
   "Sorry, I can't help with that. If you need something about dovivo, the team can help you.";
@@ -90,7 +104,7 @@ export async function chatWithAssistant(
   // The cards come from the last search, never from the model's text.
   const listings = search.found();
   const suggestContact = answer.text.includes(CONTACT_MARKER);
-  const reply = answer.text.replaceAll(CONTACT_MARKER, "").trim();
+  const reply = fitReply(answer.text.replaceAll(CONTACT_MARKER, "").trim());
   if (!reply) {
     return listings.length > 0
       ? { reply: "Here are some options:", suggestContact, listings }

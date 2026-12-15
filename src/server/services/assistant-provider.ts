@@ -35,8 +35,12 @@ export type AssistantProvider = {
   }): Promise<{ text: string; refused: boolean }>;
 };
 
-/** Short answers: keeps the cost per message low and the chat readable. */
-export const ASSISTANT_MAX_TOKENS = 1024;
+/**
+ * Output tokens per model call. The prompt asks for short answers; this is only the ceiling. On
+ * Claude it also covers the model's thinking (adaptive, on by default), so leave room for both
+ * or long answers get cut halfway.
+ */
+export const ASSISTANT_MAX_TOKENS = 4096;
 /**
  * Model calls per user message that may use tools. Bounds the cost of one message if the model
  * keeps calling tools; the last call's text is the answer.
@@ -50,6 +54,13 @@ export const DEFAULT_OLLAMA_MODEL = "llama3.2";
 const DEFAULT_OLLAMA_URL = "http://localhost:11434";
 
 type MessagesClient = Pick<Anthropic["messages"], "create">;
+
+/** The answer hit `ASSISTANT_MAX_TOKENS`: it may end halfway through a sentence. */
+function warnCutOff() {
+  console.warn(
+    `[assistant] The model reached ASSISTANT_MAX_TOKENS (${ASSISTANT_MAX_TOKENS}): the answer may be cut off`,
+  );
+}
 
 async function runTool(
   tools: AssistantTool[],
@@ -97,6 +108,7 @@ export function createAnthropicProvider(
             .flatMap((block) => (block.type === "text" ? [block.text] : []))
             .join("")
             .trim();
+          if (response.stop_reason === "max_tokens") warnCutOff();
           return { text, refused: response.stop_reason === "refusal" };
         }
         // All the results go back in one user message, in the order of the calls.
@@ -168,7 +180,9 @@ export function createOllamaProvider(
         }
         const data = (await response.json()) as {
           message?: Partial<OllamaMessage>;
+          done_reason?: string;
         };
+        if (data.done_reason === "length") warnCutOff();
         const message = data.message;
         if (typeof message?.content !== "string") {
           throw new Error("Ollama answered without a message");
