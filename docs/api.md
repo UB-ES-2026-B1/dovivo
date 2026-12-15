@@ -455,6 +455,40 @@ Show a notice that the user is talking to an AI.
 - Answers take a few seconds (a search takes two model calls): show a loading state and
   disable sending meanwhile.
 
+## Running saved search alerts (US-16)
+
+On a long-lived Next.js Node server, `src/instrumentation.ts` starts one timer per process
+when `SMTP_HOST` is configured ([SMTP setup](./adr/0005-email.md)). Set `APP_URL` to the
+public app URL for listing links. Locally, use the `.env.example` Mailpit settings, run
+`pnpm mail:up` and `pnpm dev`, save a search, publish a matching listing and check
+<http://localhost:8025>. Allow at least two minutes. There is no HTTP trigger; the server
+must stay running. The timer skips overlapping ticks, builds, tests and Edge runtimes.
+
+On Azure App Service enable **Always On** before relying on scheduled delivery. Otherwise
+idle periods can unload Node and delay alerts until the next request. Verify the staging
+instance count (one expected), SMTP sandbox and public URL as part of deployment (#236).
+Each extra instance runs its own timer; row locks coordinate delivery. If the plan does
+not support Always On, arrange an external scheduler before enabling continuous delivery.
+Both email formats link to `${APP_URL}/saved-searches`, the signed-in management page
+specified in #226. Deploy that route before sending alerts to end users.
+
+Each minute the worker scans the next 25 enabled searches by id, wrapping at the end.
+It skips blocked accounts and missing email addresses. For each search it locks the row
+(`FOR UPDATE SKIP LOCKED`), rechecks eligibility and applies `propertyListWhere`. Only
+available, non-deleted listings from unblocked owners published strictly after the search
+was created qualify. A one-minute delay lets publications commit. Each email links up to
+100 matches in ascending `(publishedAt, id)` order.
+
+`lastAlertedAt` starts at `null`. Resuming a paused search sets it to the reactivation
+time and clears the listing id, excluding the paused interval. After an accepted email
+it records the latest included publication timestamp and listing id, so the next pass
+resumes strictly after that pair even if hundreds of listings share a millisecond or the
+last listing was deleted. Older checkpoints without an id exclude the entire recorded
+millisecond. Empty results and failed sends leave both values untouched. Another worker skips
+a locked search; failed searches retry on the next pass. SMTP and PostgreSQL cannot commit
+atomically: if SMTP accepts a message but confirmation or the DB commit fails, it can be
+delivered again.
+
 ## Open points
 
 Pending decisions already listed in contract §10 and in §7 "Contracte API (T-06)" are not
