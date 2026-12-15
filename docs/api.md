@@ -275,7 +275,8 @@ After explicit confirmation, call `api.user.deleteAccount.useMutation()` with
 `{ confirm: true }` (`deleteAccountSchema` / `DeleteAccountInput` from `~/lib/validators/user`).
 Only the signed-in account can be deleted. Missing or non-literal confirmation and extra fields
 (including a target id) give `BAD_REQUEST`. A missing, blocked or already deleted account gives
-`UNAUTHORIZED`.
+`UNAUTHORIZED`. Blocked users cannot sign in to confirm deletion. Their erasure requests
+require separate handling by an administrator; this endpoint cannot delete another account.
 
 - **Irreversible:** deletes the account, credentials, tokens, preferences, saved searches,
   favourites, all owned listings (including drafts and soft deletes) and their stored photos.

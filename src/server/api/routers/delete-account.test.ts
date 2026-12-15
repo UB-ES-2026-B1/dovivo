@@ -206,20 +206,34 @@ describe("user.deleteAccount", () => {
     expect(commit).not.toHaveBeenCalled();
   });
 
-  it("retains the complete key set for a retry after a storage failure", async () => {
-    send.mockRejectedValueOnce(new Error("network error"));
-    await expect(caller().deleteAccount(input)).rejects.toMatchObject({
-      code: "SERVICE_UNAVAILABLE",
-      message: "Could not delete all photos. Please try again later.",
-    });
-    expect(commit).not.toHaveBeenCalled();
-    await expect(caller().deleteAccount(input)).resolves.toEqual({ ok: true });
-    expect(commit).toHaveBeenCalledOnce();
-    const batches = send.mock.calls.map(([cmd]) => cmd.input.Delete!.Objects!);
-    expect(batches).toHaveLength(2);
-    expect(batches[0]).toHaveLength(2);
-    expect(batches[1]).toEqual(batches[0]);
-  });
+  it.each(["network failure", "partial S3 failure"])(
+    "retains the complete key set for a retry after a %s",
+    async (failure) => {
+      if (failure === "partial S3 failure") {
+        // HTTP 200: the display image was removed but the thumbnail failed.
+        send.mockResolvedValueOnce({
+          Errors: [{ Key: image.thumbnailUrl, Code: "AccessDenied" }],
+        });
+      } else {
+        send.mockRejectedValueOnce(new Error("network error"));
+      }
+      await expect(caller().deleteAccount(input)).rejects.toMatchObject({
+        code: "SERVICE_UNAVAILABLE",
+        message: "Could not delete all photos. Please try again later.",
+      });
+      expect(commit).not.toHaveBeenCalled();
+      await expect(caller().deleteAccount(input)).resolves.toEqual({
+        ok: true,
+      });
+      expect(commit).toHaveBeenCalledOnce();
+      const batches = send.mock.calls.map(
+        ([cmd]) => cmd.input.Delete!.Objects!,
+      );
+      expect(batches).toHaveLength(2);
+      expect(batches[0]).toHaveLength(2);
+      expect(batches[1]).toEqual(batches[0]);
+    },
+  );
 
   it("leaves files intact if the database cannot apply the cascade", async () => {
     tx.user.delete.mockRejectedValueOnce(new Error("database down"));
