@@ -487,7 +487,9 @@ always comes from the session. A missing search and another user's search both g
 In the UI "Save this search" opens `/saved-searches/new` with the filters in its URL, so they
 survive signing in, and `/saved-searches` lists and manages them. A saved search opens again on
 `/`, `/buy` or `/rent`, whose URL also accepts several types (`type=apartment,house`) and
-`province`. The UI asks for at least one filter, although the API accepts `{}`.
+`province`. The UI requires at least one effective filter (zero minima do not count) and
+rejects inverted price or area ranges, although the API accepts `{}`. Price limits in links
+are in euros with up to two decimal places, e.g. `maxPrice=900.01` for 90001 cents.
 
 ## Assistant (US-24)
 

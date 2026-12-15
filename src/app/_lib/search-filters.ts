@@ -77,6 +77,22 @@ function wholeNumber(value: string): string {
   return String(Number(value));
 }
 
+/** Use decimal text for URLs and form fields, keeping the underlying prices in integer cents. */
+export function priceText(cents: number | undefined): string {
+  if (cents === undefined) return "";
+  const fraction = cents % 100;
+  const euros = String(Math.floor(cents / 100));
+  return fraction ? `${euros}.${String(fraction).padStart(2, "0")}` : euros;
+}
+
+function priceParam(value: string): string {
+  if (!/^\d+(?:\.\d{1,2})?$/.test(value)) return "";
+  const [whole = "", fraction = ""] = value.split(".");
+  const euros = wholeNumber(whole);
+  if (!euros || !Number(fraction)) return euros;
+  return `${euros}.${fraction.padEnd(2, "0")}`;
+}
+
 /** Location text the API accepts: at most 100 characters and some letter or number. */
 function locationText(value: string): string {
   if (value.length > MAX_TEXT_LENGTH) return "";
@@ -126,8 +142,14 @@ function provinceName(value: string): string {
  * Capping instead of dropping keeps the meaning: a minimum price of 999,999,999 € finds nothing,
  * and a huge maximum is the same as no maximum.
  */
-const toNumber = (value: string, scale = 1): number | undefined =>
-  value === "" ? undefined : Math.min(Number(value) * scale, DB_INT_MAX);
+const toNumber = (value: string): number | undefined =>
+  value === "" ? undefined : Math.min(Number(value), DB_INT_MAX);
+
+function toCents(value: string): number | undefined {
+  if (!value) return undefined;
+  const [euros, fraction = "00"] = value.split(".");
+  return toNumber(`${euros}${fraction}`);
+}
 
 /**
  * Reads the filters from the URL (`searchParams` of a page, or a submitted form). Returns the
@@ -143,8 +165,8 @@ export function parseSearchParams(raw: RawSearchParams): {
     neighborhood: locationText(first(raw.neighborhood)),
     province: provinceName(first(raw.province)),
     type: types.join(","),
-    minPrice: wholeNumber(first(raw.minPrice)),
-    maxPrice: wholeNumber(first(raw.maxPrice)),
+    minPrice: priceParam(first(raw.minPrice)),
+    maxPrice: priceParam(first(raw.maxPrice)),
     bedrooms: wholeNumber(first(raw.bedrooms)),
     bathrooms: wholeNumber(first(raw.bathrooms)),
     minArea: wholeNumber(first(raw.minArea)),
@@ -160,9 +182,8 @@ export function parseSearchParams(raw: RawSearchParams): {
     province: values.province || undefined,
     propertyType: types.length === 1 ? types[0] : undefined,
     propertyTypes: types.length > 1 ? types : undefined,
-    // Prices are typed in whole euros and sent in cents.
-    minPriceCents: toNumber(values.minPrice, 100),
-    maxPriceCents: toNumber(values.maxPrice, 100),
+    minPriceCents: toCents(values.minPrice),
+    maxPriceCents: toCents(values.maxPrice),
     minBedrooms: toNumber(values.bedrooms),
     minBathrooms: toNumber(values.bathrooms),
     minAreaM2: toNumber(values.minArea),

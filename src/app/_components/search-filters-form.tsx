@@ -32,6 +32,7 @@ function NumberField({
   defaultValue: string;
   placeholder?: string;
 }) {
+  const isPrice = name === "minPrice" || name === "maxPrice";
   return (
     <div>
       <label htmlFor={`filter-${name}`} className={labelClass}>
@@ -41,9 +42,9 @@ function NumberField({
         id={`filter-${name}`}
         name={name}
         type="number"
-        inputMode="numeric"
+        inputMode={isPrice ? "decimal" : "numeric"}
         min={0}
-        step={1}
+        step={isPrice ? "0.01" : 1}
         placeholder={placeholder}
         defaultValue={defaultValue}
         className={inputClass}

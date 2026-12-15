@@ -74,7 +74,8 @@ export function PreferenceFields({
         <Field
           label="Min price (€)"
           name="minPrice"
-          inputMode="numeric"
+          inputMode="decimal"
+          hint="For cents, use two digits, e.g. 900.50."
           maxLength={15}
           defaultValue={values.minPrice}
           errors={errors.minPrice}
@@ -82,7 +83,7 @@ export function PreferenceFields({
         <Field
           label="Max price (€)"
           name="maxPrice"
-          inputMode="numeric"
+          inputMode="decimal"
           maxLength={15}
           hint="For rentals, the monthly rent."
           defaultValue={values.maxPrice}

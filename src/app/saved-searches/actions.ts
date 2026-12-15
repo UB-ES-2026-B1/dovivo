@@ -14,6 +14,7 @@ import {
   readSearchToSave,
   SAVED_SEARCHES_PATH,
   saveSearchHref,
+  searchRangeError,
   toSavedSearchFormErrors,
 } from "~/app/_lib/saved-searches";
 import {
@@ -57,6 +58,8 @@ export async function saveSearch(
   if (!hasFilters(filters)) {
     return { name, alertsEnabled, formError: "This search has no filters." };
   }
+  const formError = searchRangeError(filters);
+  if (formError) return { name, alertsEnabled, formError };
 
   try {
     await api.savedSearch.create({ name, filters, alertsEnabled });

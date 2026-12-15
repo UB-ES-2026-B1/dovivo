@@ -18,7 +18,12 @@ import {
   searchQuery,
   type RawSearchParams,
 } from "~/app/_lib/search-filters";
-import { SAVED_SEARCHES_PATH, saveSearchHref } from "~/app/_lib/saved-searches";
+import {
+  hasFilters,
+  SAVED_SEARCHES_PATH,
+  saveSearchHref,
+  searchRangeError,
+} from "~/app/_lib/saved-searches";
 import { auth } from "~/server/auth";
 import { api } from "~/trpc/server";
 
@@ -70,6 +75,7 @@ export async function PublicListings({
     ...(applyDefaults ? defaults : {}),
     ...filters,
   };
+  const rangeError = searchRangeError(activeFilters);
 
   return (
     <section aria-label="Listings">
@@ -88,25 +94,32 @@ export async function PublicListings({
           defaultsHref={clearFiltersHref(path, values.sort)}
         />
       )}
-      {(isSearch || applyDefaults) && (
-        <div className="mb-8 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-          {/* Also for visitors: the page asks them to sign in and keeps the search (US-16.F1). */}
-          <Link
-            href={saveSearchHref(activeFilters)}
-            className={secondaryActionClass}
-          >
-            Save this search
-          </Link>
-          {session && (
-            <Link
-              href={SAVED_SEARCHES_PATH}
-              className="font-medium text-emerald-700 underline-offset-4 hover:underline"
-            >
-              My saved searches
-            </Link>
-          )}
-        </div>
+      {rangeError && (
+        <p role="alert" className="mb-4 text-sm text-red-700">
+          {rangeError}
+        </p>
       )}
+      {(isSearch || applyDefaults) &&
+        !rangeError &&
+        hasFilters(activeFilters) && (
+          <div className="mb-8 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            {/* Also for visitors: the page asks them to sign in and keeps the search (US-16.F1). */}
+            <Link
+              href={saveSearchHref(activeFilters)}
+              className={secondaryActionClass}
+            >
+              Save this search
+            </Link>
+            {session && (
+              <Link
+                href={SAVED_SEARCHES_PATH}
+                className="font-medium text-emerald-700 underline-offset-4 hover:underline"
+              >
+                My saved searches
+              </Link>
+            )}
+          </div>
+        )}
       {/* Focused after a search, so keyboard and screen reader users land on the results. */}
       <h2 id={RESULTS_HEADING_ID} tabIndex={-1} className="sr-only">
         Search results

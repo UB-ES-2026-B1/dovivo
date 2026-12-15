@@ -10,9 +10,11 @@ import { parseWholeNumber } from "~/app/_lib/property-form";
 import {
   DEFAULT_SORT,
   parseSearchParams,
+  priceText,
   searchQuery,
   type RawSearchParams,
 } from "~/app/_lib/search-filters";
+import { setPreferenceSchema } from "~/lib/validators/preference";
 import {
   listingTypeSchema,
   savedSearchFiltersSchema,
@@ -50,10 +52,6 @@ export const NAME_MAX_LENGTH = 100;
 function listingQuery(filters: SavedSearchFilters): string {
   const text = (value: number | string | undefined) =>
     value === undefined ? "" : String(value);
-  // The URL has whole euros. Rounding up gives back the same cents for every price typed in the
-  // form, and for a price capped at the largest the API accepts.
-  const euros = (cents: number | undefined) =>
-    cents === undefined ? "" : String(Math.ceil(cents / 100));
   // A single type wins over the list, as in `property.list`.
   const types = filters.propertyType
     ? [filters.propertyType]
@@ -64,8 +62,8 @@ function listingQuery(filters: SavedSearchFilters): string {
     neighborhood: text(filters.neighborhood),
     province: text(filters.province),
     type: types.join(","),
-    minPrice: euros(filters.minPriceCents),
-    maxPrice: euros(filters.maxPriceCents),
+    minPrice: priceText(filters.minPriceCents),
+    maxPrice: priceText(filters.maxPriceCents),
     bedrooms: text(filters.minBedrooms),
     bathrooms: text(filters.minBathrooms),
     minArea: text(filters.minAreaM2),
@@ -76,11 +74,42 @@ function listingQuery(filters: SavedSearchFilters): string {
   });
 }
 
-/** Whether there is any filter, the operation included. */
+/** Strip presentation options and minima that don't narrow the listing. Zero maxima still count. */
+function effectiveFilters(input: SavedSearchFilters): SavedSearchFilters {
+  const filters = savedSearchFiltersSchema.parse(input);
+  if (!filters.minBedrooms) delete filters.minBedrooms;
+  if (!filters.minBathrooms) delete filters.minBathrooms;
+  if (!filters.minAreaM2) delete filters.minAreaM2;
+  if (!filters.minPriceCents) delete filters.minPriceCents;
+  if (!filters.hasParking) delete filters.hasParking;
+  return filters;
+}
+
 export function hasFilters(filters: SavedSearchFilters): boolean {
-  return Object.values(filters).some((value) =>
+  return Object.values(effectiveFilters(filters)).some((value) =>
     Array.isArray(value) ? value.length > 0 : value !== undefined,
   );
+}
+
+function areaRangeError({ minAreaM2, maxAreaM2 }: SavedSearchFilters) {
+  if (
+    minAreaM2 !== undefined &&
+    maxAreaM2 !== undefined &&
+    minAreaM2 > maxAreaM2
+  ) {
+    return "Maximum area must be at least the minimum area.";
+  }
+}
+
+/** Reuse the preference form's price validation when creating a search directly from a URL. */
+export function searchRangeError(
+  filters: SavedSearchFilters,
+): string | undefined {
+  const { minPriceCents, maxPriceCents } = filters;
+  const price = setPreferenceSchema.safeParse({ minPriceCents, maxPriceCents });
+  return price.success
+    ? areaRangeError(filters)
+    : price.error.issues[0]?.message;
 }
 
 /**
@@ -99,7 +128,7 @@ export function openSearchHref(filters: SavedSearchFilters): string {
 
 /** The filters and the operation as one query string, read back by `readSearchToSave`. */
 export function searchToSaveQuery(filters: SavedSearchFilters): string {
-  const params = new URLSearchParams(listingQuery(filters));
+  const params = new URLSearchParams(listingQuery(effectiveFilters(filters)));
   if (filters.listingType) {
     params.set("operation", filters.listingType.toLowerCase());
   }
@@ -120,10 +149,10 @@ export function readSearchToSave(raw: RawSearchParams): SavedSearchFilters {
   const { filters } = parseSearchParams({ ...raw, sort: undefined });
   const operation = [raw.operation].flat()[0]?.toUpperCase();
   const listingType = listingTypeSchema.safeParse(operation);
-  return {
+  return effectiveFilters({
     ...(listingType.success ? { listingType: listingType.data } : {}),
     ...filters,
-  };
+  });
 }
 
 // --- Pages of the list ---
@@ -300,20 +329,13 @@ export function readSavedSearchForm(form: FormData): ReadSavedSearchFormResult {
   }
 
   const { propertyTypes, ...rest } = base.input ?? {};
-  // A minimum of 0 is the same as no minimum.
-  if (extra.data?.minBathrooms === 0) delete extra.data.minBathrooms;
-  const filters: SavedSearchFilters = {
+  const filters = effectiveFilters({
     ...rest,
     ...(propertyTypes?.length ? { propertyTypes } : {}),
     ...(extra.success ? extra.data : {}),
-  };
-  if (
-    filters.minAreaM2 !== undefined &&
-    filters.maxAreaM2 !== undefined &&
-    filters.minAreaM2 > filters.maxAreaM2
-  ) {
-    fieldErrors.maxAreaM2 = ["Maximum area must be at least the minimum area."];
-  }
+  });
+  const areaError = areaRangeError(filters);
+  if (areaError) fieldErrors.maxAreaM2 = [areaError];
   if (Object.keys(fieldErrors).length === 0 && !hasFilters(filters)) {
     fieldErrors.filters = ["Choose at least one filter."];
   }

@@ -8,6 +8,7 @@ import {
 } from "~/lib/validators/property";
 
 import {
+  hasFilters,
   nextPageHref,
   openSearchHref,
   readPageCursor,
@@ -79,6 +80,27 @@ describe("search in the URL", () => {
     const { filters } = parseSearchParams(paramsOf(href));
     expect({ listingType: "RENT", ...filters }).toEqual(full);
     expect(openSearchHref({ city: "Vic" })).toBe("/?city=Vic");
+  });
+
+  it("doesn't offer a search for zero minima, even when sorted", () => {
+    const { filters } = parseSearchParams({ bedrooms: "0", sort: "price-asc" });
+    expect(hasFilters(filters)).toBe(false);
+    expect(hasFilters({ maxAreaM2: 0 })).toBe(true);
+    expect(readSearchToSave({ minPrice: "0", maxPrice: "0" })).toEqual({
+      maxPriceCents: 0,
+    });
+  });
+
+  it.each([
+    { minPriceCents: 29, maxPriceCents: 90_001 },
+    { minPriceCents: 90_050, maxPriceCents: DB_INT_MAX },
+  ])("keeps exact prices when opening and saving %o", (filters) => {
+    expect(
+      parseSearchParams(paramsOf(openSearchHref(filters))).filters,
+    ).toEqual(filters);
+    expect(readSearchToSave(paramsOf(saveSearchHref(filters)))).toEqual(
+      filters,
+    );
   });
 
   it("doesn't let the preferences into a search without other filters", () => {
@@ -154,6 +176,13 @@ describe("readSavedSearchForm", () => {
   it("keeps a single type", () => {
     const { input } = readSavedSearchForm(formFrom({ propertyType: "ROOM" }));
     expect(input?.filters).toEqual({ propertyTypes: ["ROOM"] });
+  });
+
+  it("keeps the original cents when only the name changes", () => {
+    const filters = { minPriceCents: 29, maxPriceCents: 90_051 };
+    const form = formFrom(filters);
+    form.set("name", "Renamed");
+    expect(readSavedSearchForm(form).input?.filters).toEqual(filters);
   });
 
   it("doesn't turn an invalid search into one for every home", () => {

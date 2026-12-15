@@ -69,6 +69,29 @@ describe("saveSearch", () => {
     expect(savedSearch.create).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["bedrooms=0", "no filters"],
+    ["minPrice=0&minArea=0&bathrooms=0", "no filters"],
+    ["minPrice=900&maxPrice=500", "Maximum price"],
+    ["minArea=90&maxArea=50", "Maximum area"],
+  ])("rejects an ineffective alert for %s", async (search, message) => {
+    const state = await saveSearch(initial, formOf({ ...form, search }));
+    expect(state.formError).toContain(message);
+    expect(savedSearch.create).not.toHaveBeenCalled();
+  });
+
+  it("keeps effective filters alongside a zero minimum", async () => {
+    await saveSearch(
+      initial,
+      formOf({ ...form, search: "city=Vic&bedrooms=0" }),
+    );
+    expect(savedSearch.create).toHaveBeenCalledWith({
+      name: form.name,
+      filters: { city: "Vic" },
+      alertsEnabled: true,
+    });
+  });
+
   it("shows the API's message at the limit", async () => {
     savedSearch.create.mockRejectedValue(
       new TRPCError({ code: "BAD_REQUEST", message: "You can save up to 20." }),

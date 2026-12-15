@@ -90,6 +90,17 @@ describe("readPreferenceForm", () => {
     const { input } = readPreferenceForm(formOf(toPreferenceFormValues(saved)));
     expect(input).toEqual(full);
   });
+
+  it("keeps cents in the description and when changing only the city", () => {
+    const limits = { minPriceCents: 90_051, maxPriceCents: DB_INT_MAX };
+    const form = formOf(toPreferenceFormValues(limits));
+    form.set("city", "Vic");
+    expect(readPreferenceForm(form).input).toMatchObject({
+      ...limits,
+      city: "Vic",
+    });
+    expect(describeFilters(limits)[0]).toContain("900,51");
+  });
 });
 
 describe("defaultFiltersFor", () => {

@@ -9,6 +9,7 @@ import {
   readSearchToSave,
   SAVED_SEARCHES_PATH,
   saveSearchHref,
+  searchRangeError,
   searchToSaveQuery,
   suggestedName,
 } from "~/app/_lib/saved-searches";
@@ -27,6 +28,7 @@ type Props = { searchParams: Promise<RawSearchParams> };
 export default async function SaveSearchPage({ searchParams }: Props) {
   const filters = readSearchToSave(await searchParams);
   if (!hasFilters(filters)) redirect(SAVED_SEARCHES_PATH);
+  if (searchRangeError(filters)) redirect(openSearchHref(filters));
 
   const session = await auth();
   if (!session) redirect(loginUrl(saveSearchHref(filters)));

@@ -1,5 +1,6 @@
 import { listingTypeLabel, propertyTypeLabel } from "~/app/_lib/listing-text";
 import { parseEuros, parseWholeNumber } from "~/app/_lib/property-form";
+import { priceText } from "~/app/_lib/search-filters";
 import { formatPrice } from "~/lib/format";
 import {
   setPreferenceSchema,
@@ -48,13 +49,11 @@ export function toPreferenceFormValues(
 ): PreferenceFormValues {
   const text = (value: number | string | undefined) =>
     value === undefined ? "" : String(value);
-  const euros = (cents: number | undefined) =>
-    cents === undefined ? "" : String(Math.round(cents / 100));
   return {
     listingType: text(saved.listingType),
     propertyTypes: saved.propertyTypes ?? [],
-    minPrice: euros(saved.minPriceCents),
-    maxPrice: euros(saved.maxPriceCents),
+    minPrice: priceText(saved.minPriceCents),
+    maxPrice: priceText(saved.maxPriceCents),
     minBedrooms: text(saved.minBedrooms),
     minAreaM2: text(saved.minAreaM2),
     city: text(saved.city),
@@ -76,6 +75,13 @@ export function toPreferenceFormErrors(
     if (messages?.length) errors[key as PreferenceFormField] = messages;
   }
   return errors;
+}
+
+/** Two decimal places are unambiguous alongside grouped whole euros such as "1.500". */
+function parsePriceLimit(text: string): ReturnType<typeof parseEuros> {
+  const match = /^(\d+)[.,](\d{2})$/.exec(text);
+  if (!match) return parseEuros(text);
+  return { ok: true, value: Number(`${match[1]}${match[2]}`) };
 }
 
 export type ReadPreferenceFormResult =
@@ -120,8 +126,10 @@ export function readPreferenceForm(form: FormData): ReadPreferenceFormResult {
   const parsed = setPreferenceSchema.safeParse({
     listingType: values.listingType || undefined,
     propertyTypes: values.propertyTypes,
-    minPriceCents: minimum(numberOf("minPrice", parseEuros(values.minPrice))),
-    maxPriceCents: numberOf("maxPrice", parseEuros(values.maxPrice)),
+    minPriceCents: minimum(
+      numberOf("minPrice", parsePriceLimit(values.minPrice)),
+    ),
+    maxPriceCents: numberOf("maxPrice", parsePriceLimit(values.maxPrice)),
     minBedrooms: minimum(
       numberOf("minBedrooms", parseWholeNumber(values.minBedrooms)),
     ),
