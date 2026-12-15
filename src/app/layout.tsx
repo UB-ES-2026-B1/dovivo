@@ -27,7 +27,10 @@ export default async function RootLayout({
 
   return (
     <html lang="en" className={`${geist.variable}`}>
-      <body className="min-h-screen bg-slate-50 text-slate-900">
+      {/* With the help button (signed in), room at the bottom so it never covers the page's last buttons. */}
+      <body
+        className={`min-h-screen bg-slate-50 text-slate-900 ${session ? "pb-20" : ""}`}
+      >
         <TRPCReactProvider>
           <SessionGuard signedIn={!!session} />
           <SiteHeader />

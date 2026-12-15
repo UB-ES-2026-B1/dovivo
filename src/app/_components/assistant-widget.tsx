@@ -27,6 +27,8 @@ export function AssistantWidget() {
   const [entries, setEntries] = useState<ChatEntry[]>([]);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // The chat needs JavaScript: without it (or before hydration) the button would do nothing.
+  const [hydrated, setHydrated] = useState(false);
 
   const panelId = useId();
   const titleId = useId();
@@ -37,6 +39,8 @@ export function AssistantWidget() {
 
   const chat = api.assistant.chat.useMutation();
   const pending = chat.isPending;
+
+  useEffect(() => setHydrated(true), []);
 
   useEffect(() => {
     if (open) inputRef.current?.focus();
@@ -90,6 +94,8 @@ export function AssistantWidget() {
 
   const full = !canContinue(entries);
 
+  if (!hydrated) return null;
+
   return (
     <div className="fixed right-4 bottom-4 z-40 flex flex-col items-end gap-3">
       {open && (
@@ -101,8 +107,8 @@ export function AssistantWidget() {
           }}
           className={`flex w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl ${
             expanded
-              ? "h-[calc(100vh-6rem)] sm:w-[40rem]"
-              : "max-h-[min(32rem,calc(100vh-6rem))] sm:w-96"
+              ? "h-[calc(100dvh-6rem)] sm:w-[40rem]"
+              : "max-h-[min(32rem,calc(100dvh-6rem))] sm:w-96"
           }`}
         >
           <header className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
