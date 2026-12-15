@@ -422,6 +422,31 @@ Show a notice that the user is talking to an AI.
 - Answers take a few seconds (a search takes two model calls): show a loading state and
   disable sending meanwhile.
 
+## Running saved search alerts (US-16)
+
+On a long-lived Next.js Node server, `src/instrumentation.ts` starts one timer per process
+when `SMTP_HOST` is configured ([SMTP setup](./adr/0005-email.md)). Set `APP_URL` to the
+public app URL for listing links. Locally, use the `.env.example` Mailpit settings, run
+`pnpm mail:up` and `pnpm dev`, save a search, publish a matching listing and check
+<http://localhost:8025>. Allow at least two minutes. There is no HTTP trigger; the server
+must stay running. The timer skips overlapping ticks, builds, tests and Edge runtimes.
+
+Each minute the worker scans the next 25 enabled searches by id, wrapping at the end.
+It skips blocked accounts and missing email addresses. For each search it locks the row
+(`FOR UPDATE SKIP LOCKED`), rechecks eligibility and applies `propertyListWhere`. Only
+available, non-deleted listings from unblocked owners published strictly after the search
+was created qualify. A one-minute delay lets publications commit. Each email links up to
+100 matches in ascending `(publishedAt, id)` order.
+
+`lastAlertedAt` is the latest **publication timestamp included in an accepted email**,
+initially `null`. The worker also records the last listing id internally, so the next pass
+resumes strictly after that pair even if hundreds of listings share a millisecond or the
+last listing was deleted. Older checkpoints without an id exclude the entire recorded
+millisecond. Empty results and failed sends leave both values untouched. Another worker skips
+a locked search; failed searches retry on the next pass. SMTP and PostgreSQL cannot commit
+atomically: if SMTP accepts a message but confirmation or the DB commit fails, it can be
+delivered again.
+
 ## Open points
 
 Pending decisions already listed in contract §10 and in §7 "Contracte API (T-06)" are not
