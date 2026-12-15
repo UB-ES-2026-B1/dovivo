@@ -258,3 +258,15 @@ export const replyRateLimiter = createRateLimiter({
   limit: REPLIES_PER_USER_LIMIT,
   windowMs: MESSAGES_WINDOW_MS,
 });
+
+/**
+ * Messages to the assistant (US-24) per user per day. Every message is a paid call to the
+ * language model, so this caps what one account can spend (on top of the spend limit of the API
+ * workspace). 30 a day is plenty for questions about how dovivo works.
+ */
+export const ASSISTANT_PER_USER_LIMIT = 30;
+export const ASSISTANT_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const assistantRateLimiter = createRateLimiter({
+  limit: ASSISTANT_PER_USER_LIMIT,
+  windowMs: ASSISTANT_WINDOW_MS,
+});
