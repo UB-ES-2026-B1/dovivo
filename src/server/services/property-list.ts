@@ -45,7 +45,9 @@ export function propertyListWhere({
   maxAreaM2,
   hasParking,
   city,
+  province,
   neighborhood,
+  propertyTypes,
   ...filters
 }: Omit<
   ParsedPropertyFilters,
@@ -55,7 +57,11 @@ export function propertyListWhere({
     status: "PUBLISHED",
     deletedAt: null,
     listingType: filters.listingType,
-    propertyType: filters.propertyType,
+    // A single explicit type wins over the preferred set. An empty set means any type.
+    propertyType:
+      filters.propertyType ??
+      (propertyTypes?.length ? { in: propertyTypes } : undefined),
+    province: province ? { equals: province, mode: "insensitive" } : undefined,
     // Compared on the normalised search keys (US-10): ignores case and accents, uses the index.
     citySearch: city ? normalizeSearchText(city) : undefined,
     neighborhoodSearch: neighborhood

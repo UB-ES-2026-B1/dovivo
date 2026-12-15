@@ -120,8 +120,23 @@ const propertyCursorSchema = z
 export const propertyFiltersSchema = z.object({
   listingType: listingTypeSchema.optional(),
   propertyType: propertyTypeSchema.optional(),
+  propertyTypes: z
+    .array(propertyTypeSchema)
+    .max(propertyTypeSchema.options.length)
+    .refine((types) => new Set(types).size === types.length, {
+      message: "Choose each property type only once.",
+    })
+    .optional(),
   // City and neighbourhood match ignoring case and accents ("sant marti" finds "Sant Martí").
   city: searchableText(z.string().trim().min(1).max(100)).optional(),
+  // Province uses case-insensitive equality (PostgreSQL ILIKE), so reject pattern characters.
+  province: z
+    .string()
+    .trim()
+    .max(100)
+    .regex(/[\p{L}\p{N}]/u, "Must contain letters or numbers")
+    .regex(/^[^%_\\]+$/, "Enter a province name.")
+    .optional(),
   neighborhood: searchableText(z.string().trim().min(1).max(100)).optional(),
   // Compared against `Int` columns: a bigger number would make Postgres fail with a 500.
   minPriceCents: dbIntSchema.nonnegative().optional(),

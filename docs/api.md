@@ -302,6 +302,39 @@ and their input types from `~/lib/validators/auth`.
   `BAD_REQUEST` ("Invalid or expired reset link."): offer to request another link. For schema
   errors, show the per-field messages in `error.data?.zodError?.fieldErrors`.
 
+## Search preferences (US-15)
+
+`preference.get()` and `preference.set(filters)` require a session (`UNAUTHORIZED` otherwise).
+Both return the session user's filters, ready to pass to `property.list`. The first read and
+a reset give `{ propertyTypes: [] }` with all other filters unset. `set` **replaces** the user's
+one configuration: omit a filter to clear it, or send `{}` to reset everything. Update or
+invalidate `preference.get` after saving.
+
+Use `setPreferenceSchema` and `SetPreferenceInput` from `~/lib/validators/preference`. All
+fields are optional. Unknown keys (including `userId`) and invalid values give `BAD_REQUEST`.
+
+- `listingType`: `SALE` or `RENT`. `propertyTypes`: distinct values from `propertyTypeSchema.options`
+  (match any selected type; `[]` means all). On `property.list`, a single `propertyType` wins
+  over `propertyTypes` if both are present.
+- `minPriceCents`, `maxPriceCents`, `minBedrooms`, `minAreaM2`: integers from 0 to `DB_INT_MAX`.
+  When saving preferences the minimum price cannot exceed the maximum (error on `maxPriceCents`).
+- `city` and `province`: trimmed, nonblank names up to 100 characters. City uses the US-10
+  normalization. Province matches the whole name ignoring case, but accents matter; use the
+  spelling from the listing. Pattern characters `%`, `_` and `\` are rejected in `province`.
+
+Apply defaults only on a signed-in user's initial, unfiltered visit. For example, on the server:
+
+```ts
+const defaults = await api.preference.get();
+const firstPage = await api.property.list({ ...defaults, listingType: "RENT" });
+```
+
+Spread explicit filters last (here the `/rent` route overrides the saved operation). Let users
+remove a default by omitting it from the effective filters. For visitors, shared links and
+explicit searches, pass only the requested filters. `property.list` never loads preferences
+itself. It uses the same published, non-deleted listings, first-page `total` and cursor rules
+below. Reuse the effective filters on later pages; restart without a cursor if they change.
+
 ## Sort and load more (US-11)
 
 `property.list` accepts an optional `sort` alongside any US-10 filters. Import

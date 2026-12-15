@@ -104,6 +104,44 @@ describe("listPropertyCards", () => {
     );
   });
 
+  it("keeps the preferred types, province and visibility for the count and next page", async () => {
+    fakeDb.property.findMany.mockResolvedValueOnce(["p2", "p1"].map(makeRow));
+    fakeDb.property.count.mockResolvedValueOnce(2);
+    const filters = {
+      propertyTypes: ["APARTMENT", "HOUSE"],
+      province: " Girona ",
+      limit: 1,
+    };
+    const where = {
+      status: "PUBLISHED",
+      deletedAt: null,
+      propertyType: { in: filters.propertyTypes },
+      province: { equals: "Girona", mode: "insensitive" },
+      priceCents: {},
+    };
+    const first = await list(filters);
+    expect(first.total).toBe(2);
+    expect(first.nextCursor).toBeDefined();
+    expect(fakeDb.property.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where }),
+    );
+    expect(fakeDb.property.count).toHaveBeenCalledWith({ where });
+    await list({ ...filters, cursor: first.nextCursor });
+    expect(fakeDb.property.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: { AND: [where, expect.anything() as unknown] },
+      }),
+    );
+    expect(fakeDb.property.count).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats an empty propertyTypes selection as any type", async () => {
+    await list({ propertyTypes: [] });
+    expect(fakeDb.property.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({ propertyType: undefined }) as unknown,
+    });
+  });
+
   it("filters city and neighbourhood ignoring case and accents (US-10)", async () => {
     await list({
       city: "  SANT CUGAT del Vallès ",
