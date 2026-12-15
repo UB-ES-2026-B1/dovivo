@@ -350,6 +350,11 @@ explicit searches, pass only the requested filters. `property.list` never loads 
 itself. It uses the same published, non-deleted listings, first-page `total` and cursor rules
 below. Reuse the effective filters on later pages; restart without a cursor if they change.
 
+In the UI the form is at `/preferences`. `/`, `/buy` and `/rent` apply the defaults only when the
+URL has no filters (an order alone doesn't count), and `?all=1` shows every home instead. `/buy`
+and `/rent` drop the saved prices when the saved operation is the other one: a monthly rent says
+nothing about a sale price.
+
 ## Sort and load more (US-11)
 
 `property.list` accepts an optional `sort` alongside any US-10 filters. Import

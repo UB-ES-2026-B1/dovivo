@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 
 import {
-  filtersQuery,
+  DEFAULT_SORT,
   searchQuery,
   SORT_LABELS,
   sortParam,
@@ -42,7 +42,9 @@ export function SortSelect({ values }: { values: SearchFormValues }) {
   useEffect(() => setHydrated(true), []);
 
   // The filters go along as hidden fields, so the form without JavaScript keeps the search.
-  const hiddenFields = [...new URLSearchParams(filtersQuery(values))];
+  const hiddenFields = [
+    ...new URLSearchParams(searchQuery({ ...values, sort: DEFAULT_SORT })),
+  ];
 
   function sortTo(sort: PropertySort) {
     setSelected(sort);

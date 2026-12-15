@@ -6,7 +6,6 @@ import { useEffect, useRef, useState, useTransition } from "react";
 
 import { propertyTypeLabel } from "~/app/_lib/listing-text";
 import {
-  clearFiltersHref,
   DEFAULT_SORT,
   filtersQuery,
   parseSearchParams,
@@ -61,7 +60,20 @@ function NumberField({
  * so nothing typed in the meantime is lost, and the focus moves to the results. A new search keeps
  * the chosen order (US-11), sent as a hidden field.
  */
-export function SearchFiltersForm({ values }: { values: SearchFormValues }) {
+export function SearchFiltersForm({
+  values,
+  clearHref,
+  hasDefaults,
+}: {
+  values: SearchFormValues;
+  /** The same page without filters, for "Clear filters". */
+  clearHref: string;
+  /**
+   * Whether the bare page applies the user's preferences (US-15). Then an empty search sends
+   * `all=1`, so it shows every home instead of the preferences again.
+   */
+  hasDefaults: boolean;
+}) {
   const router = useRouter();
   const pathname = usePathname();
   const [isPending, startTransition] = useTransition();
@@ -126,6 +138,7 @@ export function SearchFiltersForm({ values }: { values: SearchFormValues }) {
       {values.sort !== DEFAULT_SORT && (
         <input type="hidden" name="sort" value={sortParam(values.sort)} />
       )}
+      {hasDefaults && <input type="hidden" name="all" value="1" />}
       <div key={fieldsKey} className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div className="col-span-2 sm:col-span-1">
           <label htmlFor="filter-city" className={labelClass}>
@@ -228,7 +241,7 @@ export function SearchFiltersForm({ values }: { values: SearchFormValues }) {
         </button>
         {hasFilters && (
           <Link
-            href={clearFiltersHref(pathname, values.sort)}
+            href={clearHref}
             scroll={false}
             className="text-sm font-medium text-slate-600 hover:text-emerald-700"
           >

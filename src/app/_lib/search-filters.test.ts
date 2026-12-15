@@ -61,6 +61,7 @@ describe("parseSearchParams", () => {
       maxArea: "",
       parking: false,
       sort: "NEWEST",
+      showAll: false,
     });
   });
 
@@ -239,6 +240,33 @@ describe("sort in the URL (US-11.F1)", () => {
   });
 });
 
+describe("all=1 in the URL (US-15)", () => {
+  it("is a clean URL on its own and with an order", () => {
+    for (const raw of [{ all: "1" }, { all: "1", sort: "price-asc" }]) {
+      const { values, filters } = parseSearchParams(raw);
+      expect(values.showAll).toBe(true);
+      expect(filters).not.toHaveProperty("all");
+      expect(searchQuery(values)).toBe(receivedQuery(raw));
+    }
+  });
+
+  it("is left out when there are filters: a search never uses the preferences", () => {
+    const { values } = parseSearchParams({ city: "Vic", all: "1" });
+    expect(searchQuery(values)).toBe("city=Vic");
+  });
+
+  it("is not a filter", () => {
+    expect(filtersQuery(parseSearchParams({ all: "1" }).values)).toBe("");
+  });
+
+  it("is in the clear link only when asked for", () => {
+    expect(clearFiltersHref("/buy", "PRICE_ASC", true)).toBe(
+      "/buy?all=1&sort=price-asc",
+    );
+    expect(clearFiltersHref("/", undefined, true)).toBe("/?all=1");
+  });
+});
+
 describe("clearFiltersHref", () => {
   it("clears the filters but keeps the order", () => {
     expect(clearFiltersHref("/rent", "PRICE_ASC")).toBe("/rent?sort=price-asc");
@@ -314,6 +342,8 @@ describe("hasSearchFilters", () => {
     expect(hasSearchFilters({})).toBe(false);
     expect(hasSearchFilters({ minBedrooms: 0 })).toBe(true);
     expect(hasSearchFilters({ city: "Reus" })).toBe(true);
+    expect(hasSearchFilters({ province: "Girona" })).toBe(true);
+    expect(hasSearchFilters({ propertyTypes: ["HOUSE"] })).toBe(true);
   });
 
   it("doesn't count the operation, the order or the page size", () => {

@@ -211,7 +211,7 @@ type SelectProps = {
   errors?: string[];
 };
 
-function Select({
+export function Select({
   label,
   name,
   placeholder,

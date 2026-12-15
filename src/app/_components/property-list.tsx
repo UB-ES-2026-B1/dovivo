@@ -12,10 +12,13 @@ import { api, HydrateClient } from "~/trpc/server";
 export async function PropertyList({
   filters,
   sortControl,
+  clearHref,
 }: {
   filters: PropertyFeedFilters;
   /** The sort selector (US-11.F1), handed to the feed to show it next to the counter. */
   sortControl?: React.ReactNode;
+  /** The same page without filters, for "Clear filters" when nothing matches. */
+  clearHref: string;
 }) {
   const session = await auth();
   // Awaited, not `void`: the first page must be in the cache before the feed renders, so the
@@ -32,6 +35,7 @@ export async function PropertyList({
         filters={filters}
         signedIn={!!session}
         sortControl={sortControl}
+        clearHref={clearHref}
       />
     </HydrateClient>
   );
