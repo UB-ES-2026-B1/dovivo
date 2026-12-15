@@ -3,8 +3,10 @@
  * but not accents, so we store a normalised copy of `city` and `neighborhood` and filter on it
  * with a plain, indexed equals. The same function normalises what the user types.
  *
- * Keep it in sync with the backfill in
- * `prisma/migrations/20261109100000_property_search_columns/migration.sql`.
+ * This is the only normaliser the app uses, for stored keys and queries alike. The SQL copy in
+ * `prisma/migrations/20261215114550_property_search_columns_cleanup/migration.sql` only backfilled
+ * old rows once (it matches this function except for the Greek final sigma). If the rules change,
+ * recompute the stored keys with a script that calls this function rather than in SQL.
  */
 
 /**
