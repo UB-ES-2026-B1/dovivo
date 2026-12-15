@@ -3,6 +3,7 @@ import "~/styles/globals.css";
 import { type Metadata } from "next";
 import { Geist } from "next/font/google";
 
+import { AssistantWidget } from "~/app/_components/assistant-widget";
 import { SessionGuard } from "~/app/_components/session-guard";
 import { SiteHeader } from "~/app/_components/site-header";
 import { auth } from "~/server/auth";
@@ -26,11 +27,16 @@ export default async function RootLayout({
 
   return (
     <html lang="en" className={`${geist.variable}`}>
-      <body className="min-h-screen bg-slate-50 text-slate-900">
+      {/* With the help button (signed in), room at the bottom so it never covers the page's last buttons. */}
+      <body
+        className={`min-h-screen bg-slate-50 text-slate-900 ${session ? "pb-20" : ""}`}
+      >
         <TRPCReactProvider>
           <SessionGuard signedIn={!!session} />
           <SiteHeader />
           {children}
+          {/* Help chatbot (US-24.F1): signed-in users only, as `assistant.chat` requires. */}
+          {session && <AssistantWidget />}
         </TRPCReactProvider>
       </body>
     </html>
