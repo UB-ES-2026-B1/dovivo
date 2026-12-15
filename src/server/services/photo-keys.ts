@@ -95,6 +95,14 @@ export function thumbnailKeyFor(uploadKey: string): string {
   return publishedKeyFor(uploadKey, () => "-thumb.webp");
 }
 
+/** Only direct children of this listing's published prefix, never URLs or another gallery. */
+export function isPublishedKeyOf(propertyId: string, key: string): boolean {
+  const prefix = `${PUBLISHED_PREFIX}${propertyId}/`;
+  return (
+    key.startsWith(prefix) && /^[\w-][\w.-]*$/.test(key.slice(prefix.length))
+  );
+}
+
 /** Whether the stored value is a key of our storage (and not a full URL, as the seed photos). */
 export function isStorageKey(value: string): boolean {
   return !/^https?:\/\//i.test(value);

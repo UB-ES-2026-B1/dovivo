@@ -1,8 +1,12 @@
 import { Prisma } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
 
-import { updateProfileSchema } from "~/lib/validators/user";
+import {
+  deleteAccountSchema,
+  updateProfileSchema,
+} from "~/lib/validators/user";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
+import { deleteAccount } from "~/server/services/delete-account";
 
 /**
  * Profile fields the user can see about themselves. Internal fields (`passwordHash`, `blockedAt`,
@@ -61,5 +65,12 @@ export const userRouter = createTRPCRouter({
         }
         throw error;
       }
+    }),
+
+  deleteAccount: protectedProcedure
+    .input(deleteAccountSchema)
+    .mutation(async ({ ctx }) => {
+      await deleteAccount(ctx.db, ctx.session.user.id);
+      return { ok: true };
     }),
 });
