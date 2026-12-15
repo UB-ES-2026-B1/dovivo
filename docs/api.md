@@ -267,6 +267,25 @@ as the server.
 - The advertiser gets an email with the message and a link to the listing. If the email fails,
   the message is still saved and the call succeeds: there's no "email failed" error to show.
 
+## Delete my account (US-07)
+
+After explicit confirmation, call `api.user.deleteAccount.useMutation()` with
+`{ confirm: true }` (`deleteAccountSchema` / `DeleteAccountInput` from `~/lib/validators/user`).
+Only the signed-in account can be deleted. Missing or non-literal confirmation and extra fields
+(including a target id) give `BAD_REQUEST`. A missing, blocked or already deleted account gives
+`UNAUTHORIZED`.
+
+- **Irreversible:** deletes the account, credentials, tokens, preferences, saved searches,
+  favourites, all owned listings (including drafts and soft deletes) and their stored photos.
+  Chats disappear for both participants. Reports on deleted listings disappear too.
+- Linked contact incidents and remaining moderation records keep their status and history.
+  The account links are cleared, along with contact fields and free text written by this user.
+- On `{ ok: true }`, clear private cached data, sign out and return home. Auth.js rejects
+  all existing sessions on their next request.
+- `SERVICE_UNAVAILABLE` means photo cleanup could not finish. The account and photo keys are
+  retained, but some files may already be gone. Offer to retry the same mutation; already
+  deleted files are harmless. See [ADR 0004](./adr/0004-photo-storage.md#account-deletion-us-07).
+
 ## Contact the Dovivo team (US-25)
 
 `api.contact.send.useMutation()` accepts `{ name, email, subject, message }` from visitors

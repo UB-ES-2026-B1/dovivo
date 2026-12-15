@@ -39,3 +39,9 @@ export const updateProfileSchema = z.object({
 });
 
 export type UpdateProfileInput = z.input<typeof updateProfileSchema>;
+
+/** Irreversible action: accept only an explicit confirmation, never a target account. */
+export const deleteAccountSchema = z
+  .object({ confirm: z.literal(true) })
+  .strict();
+export type DeleteAccountInput = z.input<typeof deleteAccountSchema>;
