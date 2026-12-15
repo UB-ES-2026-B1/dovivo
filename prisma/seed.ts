@@ -247,8 +247,12 @@ function buildProperty(
     address: `${random.pick(STREETS)}, ${random.int(1, 180)}`,
     neighborhood,
     city: place.city,
-    ...propertySearchColumns({ city: place.city, neighborhood }),
     province: place.province,
+    ...propertySearchColumns({
+      city: place.city,
+      province: place.province,
+      neighborhood,
+    }),
     postalCode: `${place.postalCode}${String(random.int(0, 999)).padStart(3, "0")}`,
     hasElevator: random.next() < 0.5,
     hasParking: random.next() < 0.3,
@@ -329,6 +333,7 @@ function buildCombinationListings(
   ownerIds: string[],
 ): Prisma.PropertyCreateManyInput[] {
   const properties: Prisma.PropertyCreateManyInput[] = [];
+  const province = "Barcelona";
   const add = (
     place: (typeof COMBINATION_CITIES)[number],
     listingType: ListingType,
@@ -383,8 +388,8 @@ function buildCombinationListings(
       address: `${random.pick(STREETS)}, ${random.int(1, 180)}`,
       neighborhood,
       city: place.city,
-      ...propertySearchColumns({ city: place.city, neighborhood }),
-      province: "Barcelona",
+      province,
+      ...propertySearchColumns({ city: place.city, province, neighborhood }),
       postalCode: `08${String(random.int(0, 999)).padStart(3, "0")}`,
       hasElevator: propertyType === "APARTMENT" && random.next() < 0.7,
       hasParking,

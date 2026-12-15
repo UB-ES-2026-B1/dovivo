@@ -116,7 +116,7 @@ describe("listPropertyCards", () => {
       status: "PUBLISHED",
       deletedAt: null,
       propertyType: { in: filters.propertyTypes },
-      province: "Girona",
+      provinceSearch: "girona",
       priceCents: {},
     };
     const first = await list(filters);
@@ -157,6 +157,27 @@ describe("listPropertyCards", () => {
       }),
     );
   });
+
+  it.each([
+    ["Málaga", "MALAGA", "malaga"],
+    ["Cádiz", "ca\u0301DIZ", "cadiz"],
+    ["Ávila", "avila", "avila"],
+  ])(
+    "matches %s and %s on the same province key without filtering on the display value",
+    async (name, variant, key) => {
+      for (const province of [name, variant]) {
+        await list({ province });
+        expect(fakeDb.property.count).toHaveBeenLastCalledWith({
+          where: {
+            status: "PUBLISHED",
+            deletedAt: null,
+            provinceSearch: key,
+            priceCents: {},
+          },
+        });
+      }
+    },
+  );
 
   it("filters by area range (US-10)", async () => {
     await list({ minAreaM2: 60, maxAreaM2: 120 });
@@ -314,6 +335,7 @@ describe("listPropertyCards", () => {
       { where: Record<string, unknown> },
     ];
     expect(args.where.citySearch).toBeUndefined();
+    expect(args.where.provinceSearch).toBeUndefined();
     expect(args.where.neighborhoodSearch).toBeUndefined();
     expect(args.where).not.toHaveProperty("city");
   });

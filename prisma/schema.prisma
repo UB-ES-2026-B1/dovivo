@@ -97,12 +97,10 @@ model Property {
   latitude     Float?
   longitude    Float?
 
-  // Search keys (US-10): `city` / `neighborhood` in lower case, without accents or punctuation
-  // (see normalizeSearchText). Every write of `city` or `neighborhood` must also write these with
-  // `propertySearchColumns`, so "sant marti" finds "Sant Martí" with a plain indexed equals.
-  // No default on purpose: a create that forgets `citySearch` fails instead of hiding the listing
-  // from the city filter.
+  // Keep the original location names for display. Write the indexed keys via
+  // `propertySearchColumns` so "sant marti" finds "Sant Martí" and "malaga" finds "Málaga".
   citySearch         String
+  provinceSearch     String
   neighborhoodSearch String?
 
   hasElevator Boolean @default(false)
@@ -128,6 +126,7 @@ model Property {
   @@index([status, listingType, propertyType])
   @@index([status, priceCents])
   @@index([citySearch])
+  @@index([provinceSearch])
   @@index([province])
   @@index([postalCode])
   @@index([neighborhoodSearch])
