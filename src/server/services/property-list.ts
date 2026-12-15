@@ -1,8 +1,10 @@
 import { type Prisma } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
 
+import { type PreferenceProvincesParams } from "~/lib/validators/preference";
 import {
   type ParsedPropertyFilters,
+  propertyFiltersSchema,
   type PropertySort,
 } from "~/lib/validators/property";
 import { type AppPrismaClient } from "~/server/db-omit";
@@ -37,7 +39,42 @@ export type PropertyListPage = {
   total: number | undefined;
 };
 
-/** Only listings visitors can see: published and not soft-deleted. */
+const publicListingWhere = {
+  status: "PUBLISHED",
+  deletedAt: null,
+} satisfies Prisma.PropertyWhereInput;
+
+/** Group in PostgreSQL before paginating; Prisma's findMany distinct can deduplicate in memory. */
+export async function listPropertyProvinces(
+  db: { property: Pick<AppPrismaClient["property"], "groupBy"> },
+  { limit, cursor }: PreferenceProvincesParams,
+) {
+  const items: string[] = [];
+  let after = cursor;
+  for (;;) {
+    const rows = await db.property.groupBy({
+      by: ["province"],
+      where: {
+        ...publicListingWhere,
+        province: after === undefined ? undefined : { gt: after },
+      },
+      orderBy: { province: "asc" },
+      take: limit + 1,
+    });
+
+    // Publishing accepts free text. Skip unusable names and keep scanning until we have
+    // one more valid option or reach the end, even if a whole batch was invalid.
+    for (const { province } of rows) {
+      after = province;
+      const parsed = propertyFiltersSchema.shape.province.safeParse(province);
+      if (!parsed.success || parsed.data !== province) continue;
+      if (items.length === limit) return { items, nextCursor: items.at(-1) };
+      items.push(province);
+    }
+    if (rows.length <= limit) return { items, nextCursor: undefined };
+  }
+}
+
 export function propertyListWhere({
   minPriceCents,
   maxPriceCents,
@@ -45,17 +82,23 @@ export function propertyListWhere({
   maxAreaM2,
   hasParking,
   city,
+  province,
   neighborhood,
+  propertyTypes,
   ...filters
 }: Omit<
   ParsedPropertyFilters,
   "limit" | "cursor" | "sort"
 >): Prisma.PropertyWhereInput {
   return {
-    status: "PUBLISHED",
-    deletedAt: null,
+    ...publicListingWhere,
     listingType: filters.listingType,
-    propertyType: filters.propertyType,
+    // A single explicit type wins over the preferred set. An empty set means any type.
+    propertyType:
+      filters.propertyType ??
+      (propertyTypes?.length ? { in: propertyTypes } : undefined),
+    // The dropdown supplies the exact stored name, including case and accents.
+    province,
     // Compared on the normalised search keys (US-10): ignores case and accents, uses the index.
     citySearch: city ? normalizeSearchText(city) : undefined,
     neighborhoodSearch: neighborhood
