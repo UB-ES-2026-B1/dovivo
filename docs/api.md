@@ -431,6 +431,14 @@ public app URL for listing links. Locally, use the `.env.example` Mailpit settin
 <http://localhost:8025>. Allow at least two minutes. There is no HTTP trigger; the server
 must stay running. The timer skips overlapping ticks, builds, tests and Edge runtimes.
 
+On Azure App Service enable **Always On** before relying on scheduled delivery. Otherwise
+idle periods can unload Node and delay alerts until the next request. Verify the staging
+instance count (one expected), SMTP sandbox and public URL as part of deployment (#236).
+Each extra instance runs its own timer; row locks coordinate delivery. If the plan does
+not support Always On, arrange an external scheduler before enabling continuous delivery.
+Both email formats link to `${APP_URL}/saved-searches`, the signed-in management page
+specified in #226. Deploy that route before sending alerts to end users.
+
 Each minute the worker scans the next 25 enabled searches by id, wrapping at the end.
 It skips blocked accounts and missing email addresses. For each search it locks the row
 (`FOR UPDATE SKIP LOCKED`), rechecks eligibility and applies `propertyListWhere`. Only
@@ -438,8 +446,9 @@ available, non-deleted listings from unblocked owners published strictly after t
 was created qualify. A one-minute delay lets publications commit. Each email links up to
 100 matches in ascending `(publishedAt, id)` order.
 
-`lastAlertedAt` is the latest **publication timestamp included in an accepted email**,
-initially `null`. The worker also records the last listing id internally, so the next pass
+`lastAlertedAt` starts at `null`. Resuming a paused search sets it to the reactivation
+time and clears the listing id, excluding the paused interval. After an accepted email
+it records the latest included publication timestamp and listing id, so the next pass
 resumes strictly after that pair even if hundreds of listings share a millisecond or the
 last listing was deleted. Older checkpoints without an id exclude the entire recorded
 millisecond. Empty results and failed sends leave both values untouched. Another worker skips

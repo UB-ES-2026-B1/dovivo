@@ -40,6 +40,7 @@ function alertEmail(
   appUrl: string,
 ): EmailMessage {
   const intro = `New listings matching "${oneLine(name)}"`;
+  const manageUrl = `${appUrl}/saved-searches`;
   const links = listings.map(({ id, title }) => ({
     title: oneLine(title),
     url: listingUrl(appUrl, id),
@@ -51,13 +52,17 @@ function alertEmail(
       intro,
       "",
       ...links.map(({ title, url }) => `${title}: ${url}`),
+      "",
+      `Manage your alerts: ${manageUrl}`,
     ].join("\n"),
     html: `<p>${escapeHtml(intro)}</p><ul>${links
       .map(
         ({ title, url }) =>
           `<li><a href="${escapeHtml(url)}">${escapeHtml(title)}</a></li>`,
       )
-      .join("")}</ul>`,
+      .join(
+        "",
+      )}</ul><p><a href="${escapeHtml(manageUrl)}">Manage your alerts</a></p>`,
   };
 }
 
@@ -84,9 +89,11 @@ async function alertOne(
       const filters = savedSearchFiltersSchema.parse(search.filters);
       const listings = await tx.property.findMany({
         where: {
-          ...propertyListWhere(filters),
-          owner: { blockedAt: null },
-          ...publicationWindow(search, through),
+          AND: [
+            propertyListWhere(filters),
+            { owner: { blockedAt: null } },
+            publicationWindow(search, through),
+          ],
         },
         select: { id: true, title: true, publishedAt: true },
         orderBy: [{ publishedAt: "asc" }, { id: "asc" }],

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type AppPrismaClient } from "~/server/db-omit";
 import { type EmailSender } from "./email";
+import * as propertyList from "./property-list";
 import { runSavedSearchAlerts } from "./saved-search-alerts";
 
 const search = {
@@ -56,16 +57,22 @@ describe("saved search alerts", () => {
     await run();
     expect(tx.property.findMany.mock.calls[0]?.[0]).toMatchObject({
       where: {
-        status: "PUBLISHED",
-        deletedAt: null,
-        owner: { blockedAt: null },
-        listingType: "RENT",
-        citySearch: "sant cugat del valles",
-        priceCents: { lte: 150_000 },
-        publishedAt: {
-          gt: search.createdAt,
-          lte: new Date("2026-11-04T09:59:00Z"),
-        },
+        AND: [
+          {
+            status: "PUBLISHED",
+            deletedAt: null,
+            listingType: "RENT",
+            citySearch: "sant cugat del valles",
+            priceCents: { lte: 150_000 },
+          },
+          { owner: { blockedAt: null } },
+          {
+            publishedAt: {
+              gt: search.createdAt,
+              lte: new Date("2026-11-04T09:59:00Z"),
+            },
+          },
+        ],
       },
       orderBy: [{ publishedAt: "asc" }, { id: "asc" }],
       take: 100,
@@ -76,6 +83,12 @@ describe("saved search alerts", () => {
     expect(message.subject).not.toMatch(/[\r\n]/);
     expect(message.html).toContain("Flats &lt;nearby&gt;");
     expect(message.html).toContain("Bright &lt;flat&gt; &amp; terrace");
+    expect(message.text).toContain(
+      "Manage your alerts: https://dovivo.test/saved-searches",
+    );
+    expect(message.html).toContain(
+      'href="https://dovivo.test/saved-searches">Manage your alerts</a>',
+    );
     for (const id of ["a%2Fb", "c"]) {
       const url = `https://dovivo.test/properties/${id}`;
       expect(message.text).toContain(url);
@@ -92,17 +105,44 @@ describe("saved search alerts", () => {
     );
   });
 
-  it("keeps a legacy timestamp exclusive and leaves it alone on an empty scan", async () => {
+  it("keeps the timestamp exclusive after resuming or for a legacy checkpoint", async () => {
     tx.$queryRaw.mockResolvedValue([
       { ...search, lastAlertedAt: listing.publishedAt },
     ]);
     tx.property.findMany.mockResolvedValue([]);
     await run();
     expect(tx.property.findMany.mock.calls[0]?.[0]).toMatchObject({
-      where: { publishedAt: { gt: listing.publishedAt } },
+      where: { AND: [{}, {}, { publishedAt: { gt: listing.publishedAt } }] },
     });
     expect(send).not.toHaveBeenCalled();
     expect(tx.savedSearch.update).not.toHaveBeenCalled();
+  });
+
+  it("preserves listing alternatives alongside the pagination alternatives", async () => {
+    const filter = { OR: [{ citySearch: "vic" }, { citySearch: "girona" }] };
+    vi.spyOn(propertyList, "propertyListWhere").mockReturnValueOnce(filter);
+    tx.$queryRaw.mockResolvedValue([
+      {
+        ...search,
+        lastAlertedAt: listing.publishedAt,
+        lastAlertedPropertyId: "a",
+      },
+    ]);
+    await run();
+    expect(tx.property.findMany.mock.calls[0]?.[0]).toMatchObject({
+      where: {
+        AND: [
+          filter,
+          { owner: { blockedAt: null } },
+          {
+            OR: [
+              { publishedAt: { gt: listing.publishedAt } },
+              { publishedAt: listing.publishedAt, id: { gt: "a" } },
+            ],
+          },
+        ],
+      },
+    });
   });
 
   it("rechecks disabled searches, missing email and blocked users when acquiring the lock", async () => {
@@ -186,13 +226,19 @@ describe("saved search alerts", () => {
     await run();
     expect(tx.property.findMany.mock.calls[1]?.[0]).toMatchObject({
       where: {
-        publishedAt: {
-          gte: listing.publishedAt,
-          lte: new Date("2026-11-04T09:59:00Z"),
-        },
-        OR: [
-          { publishedAt: { gt: listing.publishedAt } },
-          { publishedAt: listing.publishedAt, id: { gt: "p199" } },
+        AND: [
+          {},
+          {},
+          {
+            publishedAt: {
+              gte: listing.publishedAt,
+              lte: new Date("2026-11-04T09:59:00Z"),
+            },
+            OR: [
+              { publishedAt: { gt: listing.publishedAt } },
+              { publishedAt: listing.publishedAt, id: { gt: "p199" } },
+            ],
+          },
         ],
       },
       take: 100,
