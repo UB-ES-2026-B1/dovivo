@@ -1,5 +1,7 @@
 "use server";
 
+import { TRPCError } from "@trpc/server";
+
 import {
   ACCOUNT_DELETED_URL,
   CONFIRM_REQUIRED_ERROR,
@@ -7,7 +9,7 @@ import {
   isDeleteConfirmed,
 } from "~/app/_lib/delete-account";
 import { type DeleteAccountState } from "~/app/profile/delete-account-state";
-import { signOut } from "~/server/auth";
+import { auth, signOut } from "~/server/auth";
 import { api } from "~/trpc/server";
 
 /**
@@ -28,6 +30,15 @@ export async function deleteAccount(
   const onClient = form.get("navigate") === "client";
 
   try {
+    const session = await auth();
+    if (!session) throw new TRPCError({ code: "UNAUTHORIZED" });
+    // Another tab may have switched accounts. The form can veto deletion, never select its target.
+    if (form.get("expectedAccountId") !== session.user.id) {
+      return {
+        confirmError:
+          "Your account has changed. Reload your profile and confirm again.",
+      };
+    }
     await api.user.deleteAccount({ confirm: true });
   } catch (error) {
     const failure = describeDeleteAccountFailure(error);

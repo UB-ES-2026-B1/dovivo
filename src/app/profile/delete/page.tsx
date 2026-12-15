@@ -30,6 +30,7 @@ export default async function DeleteAccountPage() {
       </div>
       <div className="mt-8">
         <DeleteAccountForm
+          accountId={session.user.id}
           cancel={
             <Link
               href={PROFILE_PATH}

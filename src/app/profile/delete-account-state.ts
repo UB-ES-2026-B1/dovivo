@@ -3,7 +3,7 @@
 export type DeleteAccountState = {
   /** Shown above the buttons; nothing was deleted and the user can try again. */
   error?: string;
-  /** The confirmation box wasn't ticked. */
+  /** The confirmation was missing or belongs to a different account. */
   confirmError?: string;
   /**
    * Only with JavaScript (the dialog), where the client finishes: "deleted" goes home with the

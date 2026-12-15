@@ -33,6 +33,16 @@ async function expectAccountGone(page: Page, email: string, password: string) {
 }
 
 test.describe("US-07 Eliminar compte", () => {
+  test("a signed-in user never sees a stale deletion notice", async ({
+    page,
+  }) => {
+    await page.goto("/?account=deleted");
+    await expect(logoutControl(page)).toBeVisible();
+    await expect(
+      page.getByText("Your account has been deleted.", { exact: false }),
+    ).toHaveCount(0);
+  });
+
   test("el diálogo explica qué se pierde y se puede cancelar", async ({
     page,
   }) => {

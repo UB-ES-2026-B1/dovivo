@@ -19,7 +19,7 @@ import { type DeleteAccountState } from "~/app/profile/delete-account-state";
  * so it works before JavaScript loads; with JavaScript it opens the same confirmation in a modal
  * `<dialog>` instead (focus trapped, Escape or Cancel closes it, focus goes back to the link).
  */
-export function DeleteAccountButton() {
+export function DeleteAccountButton({ accountId }: { accountId: string }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const busyRef = useRef(false);
   const headingId = useId();
@@ -83,7 +83,8 @@ export function DeleteAccountButton() {
         </div>
         <div className="mt-6">
           <DeleteAccountForm
-            key={openCount}
+            key={`${accountId}:${openCount}`}
+            accountId={accountId}
             onDone={onDone}
             onBusyChange={onBusyChange}
             cancel={

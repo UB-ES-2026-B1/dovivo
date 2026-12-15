@@ -39,7 +39,7 @@ export default async function ProfilePage() {
             and chats. It can&apos;t be undone.
           </p>
           <div className="mt-4">
-            <DeleteAccountButton />
+            <DeleteAccountButton accountId={session.user.id} />
           </div>
         </section>
       </main>

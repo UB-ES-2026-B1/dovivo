@@ -8,7 +8,8 @@ import {
 } from "~/app/_lib/delete-account";
 import { initialDeleteAccountState } from "~/app/profile/delete-account-state";
 
-const { deleteAccountApi, signOut } = vi.hoisted(() => ({
+const { auth, deleteAccountApi, signOut } = vi.hoisted(() => ({
+  auth: vi.fn(),
   deleteAccountApi: vi.fn(),
   // Like Auth.js' `signOut` with `redirectTo` in a server action, it ends with a redirect.
   signOut: vi.fn(({ redirectTo }: { redirectTo: string }) => {
@@ -19,12 +20,13 @@ const { deleteAccountApi, signOut } = vi.hoisted(() => ({
 vi.mock("~/trpc/server", () => ({
   api: { user: { deleteAccount: deleteAccountApi } },
 }));
-vi.mock("~/server/auth", () => ({ signOut }));
+vi.mock("~/server/auth", () => ({ auth, signOut }));
 
 const { deleteAccount } = await import("./delete-account-actions");
 
 function formWith(fields: Record<string, string> = {}): FormData {
   const form = new FormData();
+  form.set("expectedAccountId", "account-a");
   for (const [key, value] of Object.entries({ confirm: "on", ...fields })) {
     form.set(key, value);
   }
@@ -33,10 +35,31 @@ function formWith(fields: Record<string, string> = {}): FormData {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  auth.mockResolvedValue({ user: { id: "account-a" } });
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 
 describe("deleteAccount", () => {
+  it.each(["client", "server"])(
+    "rejects a stale confirmation when another tab switches accounts (%s)",
+    async (navigate) => {
+      const form = formWith({ navigate });
+      auth.mockResolvedValue({ user: { id: "account-b" } });
+      const state = await deleteAccount(initialDeleteAccountState, form);
+      expect(state.confirmError).toContain("confirm again");
+      expect(deleteAccountApi).not.toHaveBeenCalled();
+      expect(signOut).not.toHaveBeenCalled();
+    },
+  );
+
+  it("fails closed when the original account is missing", async () => {
+    const form = formWith();
+    form.delete("expectedAccountId");
+    const state = await deleteAccount(initialDeleteAccountState, form);
+    expect(state.confirmError).toBeDefined();
+    expect(deleteAccountApi).not.toHaveBeenCalled();
+  });
+
   it("doesn't call the API until the box is ticked", async () => {
     const form = new FormData();
 
@@ -104,7 +127,7 @@ describe("deleteAccount", () => {
   });
 
   it("tells the dialog when there's no session any more", async () => {
-    deleteAccountApi.mockRejectedValue(new TRPCError({ code: "UNAUTHORIZED" }));
+    auth.mockResolvedValue(null);
 
     await expect(
       deleteAccount(
@@ -112,6 +135,7 @@ describe("deleteAccount", () => {
         formWith({ navigate: "client" }),
       ),
     ).resolves.toEqual({ done: "signedOut" });
+    expect(deleteAccountApi).not.toHaveBeenCalled();
     expect(signOut).not.toHaveBeenCalled();
   });
 });

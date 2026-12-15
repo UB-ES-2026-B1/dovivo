@@ -3,6 +3,7 @@ import Link from "next/link";
 import { PublicListings } from "~/app/_components/public-listings";
 import { isAccountDeletedNotice } from "~/app/_lib/delete-account";
 import { type RawSearchParams } from "~/app/_lib/search-filters";
+import { auth } from "~/server/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,7 @@ export default async function Home({ searchParams }: Props) {
   return (
     <main className="container mx-auto px-4 py-10">
       {/* Right after deleting the account (US-07.F1), now as a visitor. */}
-      {isAccountDeletedNotice({ account }) && (
+      {isAccountDeletedNotice({ account }) && !(await auth()) && (
         <p
           role="status"
           className="mb-8 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800"

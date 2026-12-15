@@ -17,10 +17,12 @@ type Done = NonNullable<DeleteAccountState["done"]>;
  * JavaScript. `cancel` is the way out next to the button (closes the dialog, or a link back).
  */
 export function DeleteAccountForm({
+  accountId,
   cancel,
   onDone,
   onBusyChange,
 }: {
+  accountId: string;
   cancel: React.ReactNode;
   /** When set (the dialog), the action doesn't sign out or redirect: this runs instead. */
   onDone?: (done: Done) => void;
@@ -46,6 +48,7 @@ export function DeleteAccountForm({
 
   return (
     <form action={formAction} noValidate>
+      <input type="hidden" name="expectedAccountId" value={accountId} />
       {onDone && <input type="hidden" name="navigate" value="client" />}
       <div className="flex items-start gap-3">
         <input

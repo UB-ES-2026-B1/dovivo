@@ -54,7 +54,7 @@ export function describeDeleteAccountFailure(
   return { kind: "retry", message: GENERIC_ERROR };
 }
 
-/** The home page shows "Your account has been deleted." only right after deleting it. */
+/** The home page also checks that the visitor is signed out before showing the notice. */
 export function isAccountDeletedNotice(
   searchParams: Record<string, string | string[] | undefined>,
 ): boolean {
