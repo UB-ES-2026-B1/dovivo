@@ -51,6 +51,9 @@ export const env = createEnv({
     // Model name for the chosen provider; each provider has a default.
     ASSISTANT_MODEL: z.string().optional(),
     OLLAMA_URL: z.string().url().optional(),
+    // Commit SHA of the deployed image, shown by `/api/health` (T-03). The Docker build sets it;
+    // without it the endpoint reports "dev".
+    APP_VERSION: z.string().optional(),
     NODE_ENV: z
       .enum(["development", "test", "production"])
       .default("development"),
@@ -94,6 +97,7 @@ export const env = createEnv({
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
     ASSISTANT_MODEL: process.env.ASSISTANT_MODEL,
     OLLAMA_URL: process.env.OLLAMA_URL,
+    APP_VERSION: process.env.APP_VERSION,
     NODE_ENV: process.env.NODE_ENV,
   },
   /**

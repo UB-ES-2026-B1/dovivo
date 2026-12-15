@@ -54,6 +54,11 @@ COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
+# Commit SHA reported by /api/health (the CI passes `--build-arg APP_VERSION=<sha>`). Declared
+# after the COPY steps so a new SHA doesn't invalidate the cached layers above.
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
+
 USER nextjs
 EXPOSE 3000
 
