@@ -10,7 +10,11 @@ import { type Prisma, type PrismaClient } from "@prisma/client";
 export const prismaGlobalOmit = {
   user: { passwordHash: true },
   // Internal search keys (US-10), only used in `where`.
-  property: { citySearch: true, neighborhoodSearch: true },
+  property: {
+    citySearch: true,
+    provinceSearch: true,
+    neighborhoodSearch: true,
+  },
 } as const satisfies Prisma.GlobalOmitConfig;
 
 /** Type of the app's Prisma client, as configured in `src/server/db.ts`. */

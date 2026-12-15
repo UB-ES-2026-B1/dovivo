@@ -129,7 +129,7 @@ export const propertyFiltersSchema = z.object({
     .optional(),
   // City and neighbourhood match ignoring case and accents ("sant marti" finds "Sant Martí").
   city: searchableText(z.string().trim().min(1).max(100)).optional(),
-  // Province options must round-trip unchanged through preferences and exact listing filters.
+  // Preserve display spelling in preferences. Normalise only when querying listings.
   province: z
     .string()
     .trim()

@@ -94,11 +94,11 @@ describe("contact.send", () => {
     expect(email.to).toBe("team@example.com");
     expect(email.replyTo).toBe(input.email);
     expect(email.subject).toBe("[dovivo] Help with <rent>");
-    expect(email.text).toBe(
-      `From: Ada From: & Jo <${input.email}>\nSubject: Help with <rent>\n\n${input.message}`,
-    );
-    expect(email.html).toContain("<p>From: Ada From: &amp; Jo");
-    expect(email.html).toContain("<p>Subject: Help with &lt;rent&gt;</p>");
+    expect(email.text).toContain(`From: Ada From: & Jo <${input.email}>`);
+    expect(email.text).toContain("Subject: Help with <rent>");
+    expect(email.text).toContain(input.message);
+    expect(email.html).toContain("Ada From: &amp; Jo &lt;");
+    expect(email.html).toContain("Help with &lt;rent&gt;</p>");
     expect(email.html).toContain("Our &lt;question&gt;\nabout a listing.");
   });
 

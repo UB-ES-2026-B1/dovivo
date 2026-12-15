@@ -148,9 +148,10 @@ describe("property.create", () => {
     areaM2: 80,
     neighborhood: "Vila de Gràcia",
   };
-  // Normalised copies of `city` / `neighborhood` the location filters search on (US-10).
+  // Normalised copies used by the location filters.
   const searchColumns = {
     citySearch: "barcelona",
+    provinceSearch: "barcelona",
     neighborhoodSearch: "vila de gracia",
   };
 
@@ -214,6 +215,7 @@ describe("property.create", () => {
         hasParking: false,
         isFurnished: true,
         citySearch: "barcelona",
+        provinceSearch: "barcelona",
         neighborhoodSearch: null,
         ownerId: "owner_1",
       },
@@ -226,12 +228,15 @@ describe("property.create", () => {
     await makeCaller(ownerSession).property.create({
       ...validListing,
       city: "L’Hospitalet de Llobregat",
+      province: "Málaga",
     });
 
     expect(fakeDb.property.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         city: "L’Hospitalet de Llobregat",
         citySearch: "l'hospitalet de llobregat",
+        province: "Málaga",
+        provinceSearch: "malaga",
         neighborhoodSearch: null,
         ownerId: "owner_1",
       }) as unknown,
@@ -503,6 +508,7 @@ describe("property.update", () => {
         ...validListing,
         ...cleared,
         citySearch: "barcelona",
+        provinceSearch: "barcelona",
         neighborhoodSearch: null,
       },
     });
@@ -515,6 +521,7 @@ describe("property.update", () => {
     await makeCaller(ownerSession).property.update({
       ...edit,
       city: "L’Hospitalet de Llobregat",
+      province: "CÁDIZ",
       neighborhood: "Santa Eulàlia",
       bedrooms: 2,
       floor: "",
@@ -529,6 +536,8 @@ describe("property.update", () => {
           hasParking: true,
           hasElevator: false,
           citySearch: "l'hospitalet de llobregat",
+          province: "CÁDIZ",
+          provinceSearch: "cadiz",
           neighborhoodSearch: "santa eulalia",
         }) as unknown,
       }),

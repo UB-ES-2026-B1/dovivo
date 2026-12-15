@@ -97,10 +97,9 @@ export function propertyListWhere({
     propertyType:
       filters.propertyType ??
       (propertyTypes?.length ? { in: propertyTypes } : undefined),
-    // The dropdown supplies the exact stored name, including case and accents.
-    province,
     // Compared on the normalised search keys (US-10): ignores case and accents, uses the index.
     citySearch: city ? normalizeSearchText(city) : undefined,
+    provinceSearch: province ? normalizeSearchText(province) : undefined,
     neighborhoodSearch: neighborhood
       ? normalizeSearchText(neighborhood)
       : undefined,

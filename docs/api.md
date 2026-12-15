@@ -55,10 +55,10 @@ alt, width, height }`, or `null` if the listing has no photos). The cover is the
   the email or phone). Internal columns (`ownerId`, `createdAt`, `deletedAt`) are not sent.
   Drafts are visible only to their owner; `RESERVED` and `CLOSED` listings stay visible so shared
   links keep working.
-- **Location filters (US-10)**: `property.list({ city, neighborhood })` match the whole name,
+- **Location filters (US-10, US-15)**: `property.list({ city, province, neighborhood })` matches whole names,
   ignoring case, accents and the Catalan middle dot (`"sant marti"` finds `Sant Martí`,
   `"parallel"` finds `Paral·lel`). Send the name as the user typed it; the API normalises it.
-  Internally both sides are compared on `citySearch` / `neighborhoodSearch`, which the API fills
+  Internally both sides are compared on `citySearch` / `provinceSearch` / `neighborhoodSearch`, which the API fills
   on every write (`propertySearchColumns`) and which are never returned.
 - **Listing photos (detail)**: `property.byId` returns the gallery ordered by `position`; each
   image exposes `id`, `url`, `thumbnailUrl`, `alt`, `position`, `isCover`, `width`, `height`.
@@ -321,14 +321,15 @@ fields are optional. Unknown keys (including `userId`) and invalid values give `
 - `minPriceCents`, `maxPriceCents`, `minBedrooms`, `minAreaM2`: integers from 0 to `DB_INT_MAX`.
   When saving preferences the minimum price cannot exceed the maximum (error on `maxPriceCents`).
 - `city` and `province`: trimmed names up to 100 characters containing a letter or number.
-  City uses the US-10 normalization. `property.list` compares `province` by exact equality:
-  `Málaga`, `Malaga` and `málaga` are separate values. This lets PostgreSQL use the province
-  index and avoids pattern matching. `%`, `_` and `\` are still rejected in province filters.
+  Preferences and saved searches keep the spelling for display. Listings and alerts compare
+  indexed, normalized keys: `Málaga`, `Malaga` and `málaga` match each other, but not
+  `Málaga Norte`. `%`, `_` and `\` are still rejected in province filters.
 
 For the province dropdown (#222), call `preference.provinces({ limit?, cursor? })` with a
 session. Start with `{}` (`limit` defaults to 50, integer 1–50). It returns
 `{ items: string[], nextCursor: string | undefined }`: distinct province names in ascending
-database order from `PUBLISHED`, non-deleted listings across both sale and rent. Only exact
+database order from `PUBLISHED`, non-deleted listings across both sale and rent. Different
+spellings may appear as separate options even when they match the same listings. Only exact
 values accepted by the filter are included. Pass `nextCursor` back unchanged as `cursor`
 until it is `undefined`. Invalid inputs give `BAD_REQUEST`.
 
