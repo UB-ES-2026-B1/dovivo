@@ -5,7 +5,10 @@ import {
   setPreferenceSchema,
   type SetPreferenceInput,
 } from "~/lib/validators/preference";
-import { type PropertyFilters } from "~/lib/validators/property";
+import {
+  type PropertyFilters,
+  type SavedSearchFilters,
+} from "~/lib/validators/property";
 
 /**
  * Search preferences (US-15): the form at /preferences and how the saved filters are applied to
@@ -174,24 +177,32 @@ export function defaultFiltersFor(
   return setFilters({ ...rest, minPriceCents, maxPriceCents });
 }
 
-/** The filters in words, for the notice: `["For rent", "Up to 900 €", "2+ bedrooms", "Reus"]`. */
-export function describePreferences(filters: SetPreferenceInput): string[] {
+/**
+ * Filters in words, for the preferences notice and the saved searches (US-16):
+ * `["For rent", "Up to 900 €", "2+ bedrooms", "Reus"]`.
+ */
+export function describeFilters(filters: SavedSearchFilters): string[] {
   const {
     listingType,
+    propertyType,
     propertyTypes = [],
     minPriceCents: min,
     maxPriceCents: max,
     minBedrooms,
+    minBathrooms,
     minAreaM2,
+    maxAreaM2,
+    hasParking,
+    neighborhood,
     city,
     province,
   } = filters;
 
   const parts: string[] = [];
   if (listingType) parts.push(listingTypeLabel(listingType));
-  if (propertyTypes.length > 0) {
-    parts.push(propertyTypes.map(propertyTypeLabel).join(" or "));
-  }
+  // As in `property.list`, a single type wins over the list.
+  const types = propertyType ? [propertyType] : propertyTypes;
+  if (types.length > 0) parts.push(types.map(propertyTypeLabel).join(" or "));
   if (min !== undefined && max !== undefined) {
     parts.push(`${formatPrice(min)} to ${formatPrice(max)}`);
   } else if (min !== undefined) {
@@ -202,7 +213,16 @@ export function describePreferences(filters: SetPreferenceInput): string[] {
   if (minBedrooms !== undefined) {
     parts.push(`${minBedrooms}+ bedrooms`);
   }
-  if (minAreaM2 !== undefined) parts.push(`${minAreaM2}+ m²`);
+  if (minBathrooms !== undefined) parts.push(`${minBathrooms}+ bathrooms`);
+  if (minAreaM2 !== undefined && maxAreaM2 !== undefined) {
+    parts.push(`${minAreaM2} to ${maxAreaM2} m²`);
+  } else if (minAreaM2 !== undefined) {
+    parts.push(`${minAreaM2}+ m²`);
+  } else if (maxAreaM2 !== undefined) {
+    parts.push(`Up to ${maxAreaM2} m²`);
+  }
+  if (hasParking) parts.push("With parking");
+  if (neighborhood) parts.push(neighborhood);
   if (city) parts.push(city);
   if (province) parts.push(`${province} (province)`);
   return parts;

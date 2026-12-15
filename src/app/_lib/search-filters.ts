@@ -3,6 +3,7 @@ import {
   DB_INT_MAX,
   type PropertyFilters,
   type PropertySort,
+  propertyFiltersSchema,
   propertySortSchema,
   propertyTypeSchema,
 } from "~/lib/validators/property";
@@ -23,7 +24,10 @@ type PropertyType = (typeof propertyTypeSchema.options)[number];
 export type SearchFormValues = {
   city: string;
   neighborhood: string;
-  type: PropertyType | "";
+  /** Only comes from a saved search or a link (US-16): exact name, as stored in the listings. */
+  province: string;
+  /** One type, or several separated by commas (`APARTMENT,HOUSE`, from a saved search). */
+  type: string;
   minPrice: string;
   maxPrice: string;
   bedrooms: string;
@@ -45,7 +49,9 @@ export type SearchFilters = Pick<
   PropertyFilters,
   | "city"
   | "neighborhood"
+  | "province"
   | "propertyType"
+  | "propertyTypes"
   | "minPriceCents"
   | "maxPriceCents"
   | "minBedrooms"
@@ -102,9 +108,17 @@ function sortValue(value: string): PropertySort {
   );
 }
 
-function propertyType(value: string): PropertyType | "" {
-  const upper = value.toUpperCase();
-  return propertyTypeSchema.options.find((type) => type === upper) ?? "";
+/** The valid types in `apartment,house`, without repeats and always in the same order. */
+export function parsePropertyTypes(value: string): PropertyType[] {
+  const wanted = value.split(",").map((type) => type.trim().toUpperCase());
+  return propertyTypeSchema.options.filter((type) => wanted.includes(type));
+}
+
+/** Province name the API accepts (`%`, `_` and `\` are refused), or `""`. */
+function provinceName(value: string): string {
+  return propertyFiltersSchema.shape.province.safeParse(value).success
+    ? value
+    : "";
 }
 
 /**
@@ -123,10 +137,12 @@ export function parseSearchParams(raw: RawSearchParams): {
   values: SearchFormValues;
   filters: SearchFilters;
 } {
+  const types = parsePropertyTypes(first(raw.type));
   const values: SearchFormValues = {
     city: locationText(first(raw.city)),
     neighborhood: locationText(first(raw.neighborhood)),
-    type: propertyType(first(raw.type)),
+    province: provinceName(first(raw.province)),
+    type: types.join(","),
     minPrice: wholeNumber(first(raw.minPrice)),
     maxPrice: wholeNumber(first(raw.maxPrice)),
     bedrooms: wholeNumber(first(raw.bedrooms)),
@@ -141,7 +157,9 @@ export function parseSearchParams(raw: RawSearchParams): {
   const filters: SearchFilters = {
     city: values.city || undefined,
     neighborhood: values.neighborhood || undefined,
-    propertyType: values.type || undefined,
+    province: values.province || undefined,
+    propertyType: types.length === 1 ? types[0] : undefined,
+    propertyTypes: types.length > 1 ? types : undefined,
     // Prices are typed in whole euros and sent in cents.
     minPriceCents: toNumber(values.minPrice, 100),
     maxPriceCents: toNumber(values.maxPrice, 100),
@@ -167,6 +185,7 @@ export function parseSearchParams(raw: RawSearchParams): {
 const URL_KEYS = [
   "city",
   "neighborhood",
+  "province",
   "type",
   "minPrice",
   "maxPrice",

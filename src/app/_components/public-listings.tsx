@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { ListingTypeTabs } from "~/app/_components/listing-type-tabs";
@@ -6,6 +7,7 @@ import { type PropertyFeedFilters } from "~/app/_components/property-feed";
 import { PropertyList } from "~/app/_components/property-list";
 import { SearchFiltersForm } from "~/app/_components/search-filters-form";
 import { SortSelect } from "~/app/_components/sort-select";
+import { secondaryActionClass } from "~/app/_lib/action-styles";
 import { defaultFiltersFor, hasPreferences } from "~/app/_lib/preferences";
 import {
   clearFiltersHref,
@@ -16,6 +18,7 @@ import {
   searchQuery,
   type RawSearchParams,
 } from "~/app/_lib/search-filters";
+import { SAVED_SEARCHES_PATH, saveSearchHref } from "~/app/_lib/saved-searches";
 import { auth } from "~/server/auth";
 import { api } from "~/trpc/server";
 
@@ -62,6 +65,12 @@ export async function PublicListings({
   // With defaults, the bare page would apply them again: "no filters" has to say so in the URL.
   const clearHref = clearFiltersHref(path, values.sort, hasDefaults);
 
+  const activeFilters = {
+    listingType,
+    ...(applyDefaults ? defaults : {}),
+    ...filters,
+  };
+
   return (
     <section aria-label="Listings">
       <ListingTypeTabs active={listingType} query={query} />
@@ -79,16 +88,31 @@ export async function PublicListings({
           defaultsHref={clearFiltersHref(path, values.sort)}
         />
       )}
+      {(isSearch || applyDefaults) && (
+        <div className="mb-8 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          {/* Also for visitors: the page asks them to sign in and keeps the search (US-16.F1). */}
+          <Link
+            href={saveSearchHref(activeFilters)}
+            className={secondaryActionClass}
+          >
+            Save this search
+          </Link>
+          {session && (
+            <Link
+              href={SAVED_SEARCHES_PATH}
+              className="font-medium text-emerald-700 underline-offset-4 hover:underline"
+            >
+              My saved searches
+            </Link>
+          )}
+        </div>
+      )}
       {/* Focused after a search, so keyboard and screen reader users land on the results. */}
       <h2 id={RESULTS_HEADING_ID} tabIndex={-1} className="sr-only">
         Search results
       </h2>
       <PropertyList
-        filters={{
-          listingType,
-          ...(applyDefaults ? defaults : {}),
-          ...filters,
-        }}
+        filters={activeFilters}
         clearHref={clearHref}
         sortControl={<SortSelect values={values} />}
       />

@@ -483,6 +483,11 @@ always comes from the session. A missing search and another user's search both g
 - `savedSearch.delete({ id })` returns `{ id }`. After any change invalidate `savedSearch.list`.
   Invalid inputs give `BAD_REQUEST`.
 
+In the UI "Save this search" opens `/saved-searches/new` with the filters in its URL, so they
+survive signing in, and `/saved-searches` lists and manages them. A saved search opens again on
+`/`, `/buy` or `/rent`, whose URL also accepts several types (`type=apartment,house`) and
+`province`. The UI asks for at least one filter, although the API accepts `{}`.
+
 ## Assistant (US-24)
 
 `api.assistant.chat.useMutation()` answers questions about how dovivo works, from a FAQ
