@@ -3,12 +3,17 @@ import { describe, expect, it } from "vitest";
 import { DB_INT_MAX, propertyFiltersSchema } from "~/lib/validators/property";
 
 import {
+  clearFiltersHref,
+  DEFAULT_SORT,
+  filtersQuery,
   hasSearchFilters,
   NO_SEARCH_RESULTS_MESSAGE,
   parseSearchParams,
   receivedQuery,
   resultsCountLabel,
   searchQuery,
+  SORT_LABELS,
+  sortParam,
 } from "./search-filters";
 
 describe("parseSearchParams", () => {
@@ -55,6 +60,7 @@ describe("parseSearchParams", () => {
       minArea: "",
       maxArea: "",
       parking: false,
+      sort: "NEWEST",
     });
   });
 
@@ -133,6 +139,117 @@ describe("parseSearchParams", () => {
   });
 });
 
+describe("sort in the URL (US-11.F1)", () => {
+  it.each([
+    ["price-asc", "PRICE_ASC"],
+    ["price-desc", "PRICE_DESC"],
+    ["area-desc", "AREA_DESC"],
+  ] as const)("reads ?sort=%s and sends %s", (param, sort) => {
+    const { values, filters } = parseSearchParams({ sort: param });
+    expect(values.sort).toBe(sort);
+    expect(filters).toEqual({ sort });
+  });
+
+  it("leaves the default order out of the filters, so the query key doesn't change", () => {
+    expect(parseSearchParams({}).filters).toEqual({});
+    expect(parseSearchParams({ sort: "newest" }).filters).toEqual({});
+  });
+
+  it.each(["cheapest", "", "price", "price-asc-x", "PRICE__ASC"])(
+    "falls back to the default order for an unknown ?sort=%s instead of a BAD_REQUEST",
+    (param) => {
+      const { values, filters } = parseSearchParams({ sort: param });
+      expect(values.sort).toBe(DEFAULT_SORT);
+      expect(filters.sort).toBeUndefined();
+    },
+  );
+
+  it("accepts the API spelling and other case, and the clean URL uses the short one", () => {
+    const { values } = parseSearchParams({ sort: "PRICE_ASC" });
+    expect(values.sort).toBe("PRICE_ASC");
+    expect(searchQuery(values)).toBe("sort=price-asc");
+    expect(parseSearchParams({ sort: " Area-Desc " }).values.sort).toBe(
+      "AREA_DESC",
+    );
+  });
+
+  it("writes the order last and leaves out the default one", () => {
+    const { values } = parseSearchParams({
+      sort: "price-desc",
+      city: "Reus",
+      parking: "1",
+    });
+    expect(searchQuery(values)).toBe("city=Reus&parking=1&sort=price-desc");
+    expect(searchQuery({ ...values, sort: "NEWEST" })).toBe(
+      "city=Reus&parking=1",
+    );
+  });
+
+  it("keeps the order with every filter and with the API (shareable URL)", () => {
+    const original = parseSearchParams({
+      city: "Sant Martí",
+      neighborhood: "Gràcia",
+      type: "house",
+      minPrice: "1000",
+      maxPrice: "300000",
+      bedrooms: "2",
+      bathrooms: "1",
+      minArea: "50",
+      maxArea: "200",
+      parking: "1",
+      sort: "area-desc",
+    });
+    const shared = Object.fromEntries(
+      new URLSearchParams(searchQuery(original.values)),
+    );
+    expect(parseSearchParams(shared)).toEqual(original);
+    expect(propertyFiltersSchema.safeParse(original.filters).success).toBe(
+      true,
+    );
+    expect(original.filters.sort).toBe("AREA_DESC");
+  });
+
+  it("the form without JavaScript (sort=newest and empty fields) goes to the clean URL", () => {
+    const raw = { city: "", sort: "newest" };
+    expect(searchQuery(parseSearchParams(raw).values)).toBe("");
+    expect(receivedQuery(raw)).not.toBe("");
+  });
+
+  it("filtersQuery is the same query without the order", () => {
+    const { values } = parseSearchParams({ city: "Vic", sort: "price-asc" });
+    expect(filtersQuery(values)).toBe("city=Vic");
+    expect(filtersQuery(parseSearchParams({ sort: "price-asc" }).values)).toBe(
+      "",
+    );
+  });
+
+  it("sortParam writes every order of the API in lower case with a dash", () => {
+    expect(
+      propertyFiltersSchema.shape.sort.removeDefault().options.map(sortParam),
+    ).toEqual(["newest", "price-asc", "price-desc", "area-desc"]);
+  });
+
+  it("has a label for every order, newest first", () => {
+    expect(Object.keys(SORT_LABELS)).toEqual([
+      "NEWEST",
+      "PRICE_ASC",
+      "PRICE_DESC",
+      "AREA_DESC",
+    ]);
+  });
+});
+
+describe("clearFiltersHref", () => {
+  it("clears the filters but keeps the order", () => {
+    expect(clearFiltersHref("/rent", "PRICE_ASC")).toBe("/rent?sort=price-asc");
+  });
+
+  it("is the bare page with the default order", () => {
+    expect(clearFiltersHref("/buy", "NEWEST")).toBe("/buy");
+    expect(clearFiltersHref("/", undefined)).toBe("/");
+  });
+});
+
 describe("searchQuery", () => {
   it("writes the filters in a fixed order and skips the empty ones", () => {
     const { values } = parseSearchParams({
@@ -199,8 +316,9 @@ describe("hasSearchFilters", () => {
     expect(hasSearchFilters({ city: "Reus" })).toBe(true);
   });
 
-  it("doesn't count the operation or the page size", () => {
+  it("doesn't count the operation, the order or the page size", () => {
     expect(hasSearchFilters({ listingType: "RENT", limit: 20 })).toBe(false);
+    expect(hasSearchFilters({ sort: "PRICE_DESC" })).toBe(false);
   });
 });
 
