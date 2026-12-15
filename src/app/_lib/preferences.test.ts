@@ -5,7 +5,7 @@ import { DB_INT_MAX } from "~/lib/validators/property";
 
 import {
   defaultFiltersFor,
-  describePreferences,
+  describeFilters,
   hasPreferences,
   readPreferenceForm,
   toPreferenceFormValues,
@@ -90,6 +90,17 @@ describe("readPreferenceForm", () => {
     const { input } = readPreferenceForm(formOf(toPreferenceFormValues(saved)));
     expect(input).toEqual(full);
   });
+
+  it("keeps cents in the description and when changing only the city", () => {
+    const limits = { minPriceCents: 90_051, maxPriceCents: DB_INT_MAX };
+    const form = formOf(toPreferenceFormValues(limits));
+    form.set("city", "Vic");
+    expect(readPreferenceForm(form).input).toMatchObject({
+      ...limits,
+      city: "Vic",
+    });
+    expect(describeFilters(limits)[0]).toContain("900,51");
+  });
 });
 
 describe("defaultFiltersFor", () => {
@@ -126,9 +137,9 @@ describe("defaultFiltersFor", () => {
   });
 });
 
-describe("describePreferences", () => {
+describe("describeFilters", () => {
   it("describes every filter", () => {
-    const parts = describePreferences(saved).map((part) =>
+    const parts = describeFilters(saved).map((part) =>
       part.replace(/\s/g, " "),
     );
     expect(parts).toEqual([
@@ -142,13 +153,28 @@ describe("describePreferences", () => {
     ]);
   });
 
+  it("describes the filters only a search has (US-16)", () => {
+    expect(
+      describeFilters({
+        propertyType: "STUDIO",
+        propertyTypes: ["HOUSE"],
+        minBathrooms: 2,
+        maxAreaM2: 90,
+        hasParking: true,
+        neighborhood: "Gràcia",
+      }),
+    ).toEqual([
+      "Studio",
+      "2+ bathrooms",
+      "Up to 90 m²",
+      "With parking",
+      "Gràcia",
+    ]);
+  });
+
   it("describes a single price limit and nothing else", () => {
-    expect(describePreferences({ maxPriceCents: 90_000 })[0]).toMatch(
-      /^Up to 900/,
-    );
-    expect(describePreferences({ minPriceCents: 90_000 })[0]).toMatch(
-      /^From 900/,
-    );
-    expect(describePreferences({ propertyTypes: [] })).toEqual([]);
+    expect(describeFilters({ maxPriceCents: 90_000 })[0]).toMatch(/^Up to 900/);
+    expect(describeFilters({ minPriceCents: 90_000 })[0]).toMatch(/^From 900/);
+    expect(describeFilters({ propertyTypes: [] })).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { describePreferences } from "~/app/_lib/preferences";
+import { describeFilters } from "~/app/_lib/preferences";
 import { type SetPreferenceInput } from "~/lib/validators/preference";
 
 const linkClass =
@@ -27,7 +27,7 @@ export function PreferencesNotice({
   showAllHref: string;
   defaultsHref: string;
 }) {
-  const description = describePreferences(defaults).join(" · ");
+  const description = describeFilters(defaults).join(" · ");
 
   if (!hasSaved) {
     return (

@@ -8,6 +8,7 @@ import { propertyTypeLabel } from "~/app/_lib/listing-text";
 import {
   DEFAULT_SORT,
   filtersQuery,
+  parsePropertyTypes,
   parseSearchParams,
   RESULTS_HEADING_ID,
   searchQuery,
@@ -31,6 +32,7 @@ function NumberField({
   defaultValue: string;
   placeholder?: string;
 }) {
+  const isPrice = name === "minPrice" || name === "maxPrice";
   return (
     <div>
       <label htmlFor={`filter-${name}`} className={labelClass}>
@@ -40,9 +42,9 @@ function NumberField({
         id={`filter-${name}`}
         name={name}
         type="number"
-        inputMode="numeric"
+        inputMode={isPrice ? "decimal" : "numeric"}
         min={0}
-        step={1}
+        step={isPrice ? "0.01" : 1}
         placeholder={placeholder}
         defaultValue={defaultValue}
         className={inputClass}
@@ -179,6 +181,14 @@ export function SearchFiltersForm({
             className={inputClass}
           >
             <option value="">Any type</option>
+            {/* Several types only come from a saved search (US-16). */}
+            {values.type.includes(",") && (
+              <option value={values.type}>
+                {parsePropertyTypes(values.type)
+                  .map(propertyTypeLabel)
+                  .join(" or ")}
+              </option>
+            )}
             {propertyTypeSchema.options.map((type) => (
               <option key={type} value={type}>
                 {propertyTypeLabel(type)}
@@ -229,6 +239,23 @@ export function SearchFiltersForm({
           name="maxArea"
           defaultValue={values.maxArea}
         />
+        {/* Only comes from a saved search or a link (US-16): shown so it can be removed. */}
+        {values.province && (
+          <div className="col-span-2 sm:col-span-1">
+            <label htmlFor="filter-province" className={labelClass}>
+              Province
+            </label>
+            <select
+              id="filter-province"
+              name="province"
+              defaultValue={values.province}
+              className={inputClass}
+            >
+              <option value="">Any province</option>
+              <option value={values.province}>{values.province}</option>
+            </select>
+          </div>
+        )}
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-3">

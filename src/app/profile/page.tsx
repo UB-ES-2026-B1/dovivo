@@ -38,6 +38,19 @@ export default async function ProfilePage() {
             Manage preferences
           </Link>
         </section>
+        <section className="mt-10 border-t border-slate-200 pt-6">
+          <h2 className="text-lg font-semibold">Saved searches</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            Open your searches again and choose which ones send you email
+            alerts.
+          </p>
+          <Link
+            href="/saved-searches"
+            className={`mt-4 ${secondaryActionClass}`}
+          >
+            Manage saved searches
+          </Link>
+        </section>
         {/* US-07.F1. Opens a confirmation first: nothing is deleted from here. */}
         <section
           aria-labelledby="delete-account-heading"
