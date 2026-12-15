@@ -3,6 +3,7 @@ import {
   DB_INT_MAX,
   type PropertyFilters,
   type PropertySort,
+  propertyFiltersSchema,
   propertySortSchema,
   propertyTypeSchema,
 } from "~/lib/validators/property";
@@ -23,7 +24,10 @@ type PropertyType = (typeof propertyTypeSchema.options)[number];
 export type SearchFormValues = {
   city: string;
   neighborhood: string;
-  type: PropertyType | "";
+  /** Only comes from a saved search or a link (US-16): exact name, as stored in the listings. */
+  province: string;
+  /** One type, or several separated by commas (`APARTMENT,HOUSE`, from a saved search). */
+  type: string;
   minPrice: string;
   maxPrice: string;
   bedrooms: string;
@@ -45,7 +49,9 @@ export type SearchFilters = Pick<
   PropertyFilters,
   | "city"
   | "neighborhood"
+  | "province"
   | "propertyType"
+  | "propertyTypes"
   | "minPriceCents"
   | "maxPriceCents"
   | "minBedrooms"
@@ -69,6 +75,22 @@ const first = (value: string | string[] | undefined): string =>
 function wholeNumber(value: string): string {
   if (!/^\d+$/.test(value) || value.length > MAX_DIGITS) return "";
   return String(Number(value));
+}
+
+/** Use decimal text for URLs and form fields, keeping the underlying prices in integer cents. */
+export function priceText(cents: number | undefined): string {
+  if (cents === undefined) return "";
+  const fraction = cents % 100;
+  const euros = String(Math.floor(cents / 100));
+  return fraction ? `${euros}.${String(fraction).padStart(2, "0")}` : euros;
+}
+
+function priceParam(value: string): string {
+  if (!/^\d+(?:\.\d{1,2})?$/.test(value)) return "";
+  const [whole = "", fraction = ""] = value.split(".");
+  const euros = wholeNumber(whole);
+  if (!euros || !Number(fraction)) return euros;
+  return `${euros}.${fraction.padEnd(2, "0")}`;
 }
 
 /** Location text the API accepts: at most 100 characters and some letter or number. */
@@ -102,9 +124,17 @@ function sortValue(value: string): PropertySort {
   );
 }
 
-function propertyType(value: string): PropertyType | "" {
-  const upper = value.toUpperCase();
-  return propertyTypeSchema.options.find((type) => type === upper) ?? "";
+/** The valid types in `apartment,house`, without repeats and always in the same order. */
+export function parsePropertyTypes(value: string): PropertyType[] {
+  const wanted = value.split(",").map((type) => type.trim().toUpperCase());
+  return propertyTypeSchema.options.filter((type) => wanted.includes(type));
+}
+
+/** Province name the API accepts (`%`, `_` and `\` are refused), or `""`. */
+function provinceName(value: string): string {
+  return propertyFiltersSchema.shape.province.safeParse(value).success
+    ? value
+    : "";
 }
 
 /**
@@ -112,8 +142,14 @@ function propertyType(value: string): PropertyType | "" {
  * Capping instead of dropping keeps the meaning: a minimum price of 999,999,999 € finds nothing,
  * and a huge maximum is the same as no maximum.
  */
-const toNumber = (value: string, scale = 1): number | undefined =>
-  value === "" ? undefined : Math.min(Number(value) * scale, DB_INT_MAX);
+const toNumber = (value: string): number | undefined =>
+  value === "" ? undefined : Math.min(Number(value), DB_INT_MAX);
+
+function toCents(value: string): number | undefined {
+  if (!value) return undefined;
+  const [euros, fraction = "00"] = value.split(".");
+  return toNumber(`${euros}${fraction}`);
+}
 
 /**
  * Reads the filters from the URL (`searchParams` of a page, or a submitted form). Returns the
@@ -123,12 +159,14 @@ export function parseSearchParams(raw: RawSearchParams): {
   values: SearchFormValues;
   filters: SearchFilters;
 } {
+  const types = parsePropertyTypes(first(raw.type));
   const values: SearchFormValues = {
     city: locationText(first(raw.city)),
     neighborhood: locationText(first(raw.neighborhood)),
-    type: propertyType(first(raw.type)),
-    minPrice: wholeNumber(first(raw.minPrice)),
-    maxPrice: wholeNumber(first(raw.maxPrice)),
+    province: provinceName(first(raw.province)),
+    type: types.join(","),
+    minPrice: priceParam(first(raw.minPrice)),
+    maxPrice: priceParam(first(raw.maxPrice)),
     bedrooms: wholeNumber(first(raw.bedrooms)),
     bathrooms: wholeNumber(first(raw.bathrooms)),
     minArea: wholeNumber(first(raw.minArea)),
@@ -141,10 +179,11 @@ export function parseSearchParams(raw: RawSearchParams): {
   const filters: SearchFilters = {
     city: values.city || undefined,
     neighborhood: values.neighborhood || undefined,
-    propertyType: values.type || undefined,
-    // Prices are typed in whole euros and sent in cents.
-    minPriceCents: toNumber(values.minPrice, 100),
-    maxPriceCents: toNumber(values.maxPrice, 100),
+    province: values.province || undefined,
+    propertyType: types.length === 1 ? types[0] : undefined,
+    propertyTypes: types.length > 1 ? types : undefined,
+    minPriceCents: toCents(values.minPrice),
+    maxPriceCents: toCents(values.maxPrice),
     minBedrooms: toNumber(values.bedrooms),
     minBathrooms: toNumber(values.bathrooms),
     minAreaM2: toNumber(values.minArea),
@@ -167,6 +206,7 @@ export function parseSearchParams(raw: RawSearchParams): {
 const URL_KEYS = [
   "city",
   "neighborhood",
+  "province",
   "type",
   "minPrice",
   "maxPrice",

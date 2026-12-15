@@ -52,6 +52,7 @@ describe("parseSearchParams", () => {
     expect(values).toEqual({
       city: "",
       neighborhood: "",
+      province: "",
       type: "",
       minPrice: "",
       maxPrice: "",
@@ -237,6 +238,30 @@ describe("sort in the URL (US-11.F1)", () => {
       "PRICE_DESC",
       "AREA_DESC",
     ]);
+  });
+});
+
+describe("several types and province in the URL (US-16)", () => {
+  it("reads them, without repeats and in a fixed order, and writes them back", () => {
+    const { values, filters } = parseSearchParams({
+      type: "house,APARTMENT,house,castle",
+      province: "Girona",
+    });
+    expect(filters).toEqual({
+      propertyTypes: ["APARTMENT", "HOUSE"],
+      province: "Girona",
+    });
+    const query = searchQuery(values);
+    expect(query).toBe("province=Girona&type=apartment%2Chouse");
+    const again = Object.fromEntries(new URLSearchParams(query));
+    expect(parseSearchParams(again).filters).toEqual(filters);
+    expect(receivedQuery(again)).toBe(query);
+  });
+
+  it("drops a province the API refuses", () => {
+    for (const province of ["%", "a_b", "."]) {
+      expect(parseSearchParams({ province }).filters).toEqual({});
+    }
   });
 });
 
