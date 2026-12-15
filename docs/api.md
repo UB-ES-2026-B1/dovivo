@@ -398,6 +398,51 @@ Both queries default to 20 items (max 50). Pass `nextCursor` back unchanged as `
 (`undefined` at the end); it includes a `Date` transported by superjson and an id for ties
 (`lastMessageAt` can be `null` for the inbox). Use `getNextPageParam: (p) => p.nextCursor`.
 
+## Saved searches and email alerts (US-16)
+
+All four `savedSearch` procedures require a session (`UNAUTHORIZED` otherwise). The owner
+always comes from the session. A missing search and another user's search both give
+`NOT_FOUND` on update or delete. Reuse the schemas in `~/lib/validators/saved-search`.
+
+- `savedSearch.create({ name, filters, alertsEnabled? })` returns the saved search. The
+  trimmed name must be 1–100 characters. `filters` uses `savedSearchFiltersSchema` from
+  `~/lib/validators/property` on write and read: the same filters as `property.list`, with
+  `sort`, `limit` and `cursor` stripped. `{}` matches all listings. Alerts default to `true`.
+- `savedSearch.list({ limit?, cursor? })` returns `{ items, nextCursor }`, newest creation
+  first, then descending id. Default 20, maximum 50. Pass `nextCursor` (`{ createdAt, id }`
+  with a superjson `Date`) back unchanged; `undefined` means the end. Each item and both
+  write responses contain `id`, `name`, `filters`, `alertsEnabled`, `lastAlertedAt`,
+  `createdAt` and `updatedAt`.
+- `savedSearch.update({ id, name?, filters?, alertsEnabled? })` changes at least one field.
+  `filters` replaces the whole filter set. To pause, send only `{ id, alertsEnabled: false }`.
+  Editing or resuming preserves the checkpoint, so pending listings can still match.
+- `savedSearch.delete({ id })` returns `{ id }`. After any change invalidate `savedSearch.list`.
+  Invalid inputs give `BAD_REQUEST`.
+
+### Running alerts
+
+On a long-lived Next.js Node server, `src/instrumentation.ts` starts one timer per process
+when `SMTP_HOST` is configured ([SMTP setup](./adr/0005-email.md)). Set `APP_URL` to the
+public app URL for listing links. Locally, use the `.env.example` Mailpit settings, run
+`pnpm mail:up` and `pnpm dev`, save a search, publish a matching listing and check
+<http://localhost:8025>. Allow at least two minutes. There is no HTTP trigger; the server
+must stay running. The timer skips overlapping ticks, builds, tests and Edge runtimes.
+
+Each minute the worker scans the next 25 enabled searches by id, wrapping at the end.
+It skips blocked accounts and missing email addresses. For each search it locks the row
+(`FOR UPDATE SKIP LOCKED`), rechecks eligibility and applies `propertyListWhere`. Only
+available, non-deleted listings from unblocked owners with `publishedAt` strictly after
+creation or the last checkpoint qualify. A one-minute delay lets publications commit.
+An email links up to 100 matches, oldest first. Ties at the cutoff wait for the next pass;
+if more than 100 matches share one millisecond, the worker logs a warning and keeps the
+checkpoint in place rather than dropping listings.
+
+`lastAlertedAt` is the latest **publication timestamp included in an accepted email**,
+initially `null`. Empty results and failed sends leave it untouched. Another worker skips
+a locked search; failed searches retry on the next pass. SMTP and PostgreSQL cannot commit
+atomically: if SMTP accepts a message but confirmation or the DB commit fails, it can be
+delivered again.
+
 ## Assistant (US-24)
 
 `api.assistant.chat.useMutation()` answers questions about how dovivo works, from a FAQ
