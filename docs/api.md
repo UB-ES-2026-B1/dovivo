@@ -484,6 +484,13 @@ always comes from the session. A missing search and another user's search both g
 - `savedSearch.delete({ id })` returns `{ id }`. After any change invalidate `savedSearch.list`.
   Invalid inputs give `BAD_REQUEST`.
 
+In the UI "Save this search" opens `/saved-searches/new` with the filters in its URL, so they
+survive signing in, and `/saved-searches` lists and manages them. A saved search opens again on
+`/`, `/buy` or `/rent`, whose URL also accepts several types (`type=apartment,house`) and
+`province`. The UI requires at least one effective filter (zero minima do not count) and
+rejects inverted price or area ranges, although the API accepts `{}`. Price limits in links
+are in euros with up to two decimal places, e.g. `maxPrice=900.01` for 90001 cents.
+
 ## Assistant (US-24)
 
 `api.assistant.chat.useMutation()` answers questions about how dovivo works, from a FAQ
