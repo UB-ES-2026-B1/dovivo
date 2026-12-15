@@ -2,11 +2,14 @@
 import { test as base, type Page } from "@playwright/test";
 import { ROUTES, T, cards, test, expect, publishListing } from "./helpers";
 
-const contactButton = (page: Page) =>
-  page
+// Only inside <main>: the footer has a "Contact us" link on every page (US-25).
+const contactButton = (page: Page) => {
+  const main = page.getByRole("main");
+  return main
     .getByRole("button", { name: T.contact })
-    .or(page.getByRole("link", { name: T.contact }))
+    .or(main.getByRole("link", { name: T.contact }))
     .first();
+};
 
 test.describe("US-21 Contactar con el anunciante (usuario con sesión)", () => {
   test.beforeEach(async ({ page }) => {

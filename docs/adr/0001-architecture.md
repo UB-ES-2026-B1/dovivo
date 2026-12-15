@@ -31,7 +31,7 @@ Conventions (cuid ids, cents, enums, naming) and the data model are in the contr
 | Server Component (`src/app/**/page.tsx`) | `~/trpc/server` → tRPC server caller | In-process call, no HTTP round-trip |
 | Client Component (`"use client"`) | `~/trpc/react` hooks → `/api/trpc/*` | HTTP, batched, superjson-encoded |
 | Browser sign-in / sign-out | `/api/auth/*` (Auth.js) | Credentials + optional OAuth, see [ADR 0002](./0002-auth.md) |
-| Docker / uptime monitor | `GET /api/health` | Runs `SELECT 1`; 200 or 503 |
+| Docker / uptime monitor | `GET /api/health` | Runs `SELECT 1`; 200 or 503, with the deployed commit SHA as `version` |
 
 Every tRPC procedure: zod validates the input → `publicProcedure` / `protectedProcedure` /
 `adminProcedure` checks access → the router checks ownership → Prisma queries Postgres → the

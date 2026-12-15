@@ -27,17 +27,28 @@ describe("normalizeSearchText", () => {
 });
 
 describe("propertySearchColumns", () => {
-  it("normalises city and neighbourhood", () => {
+  it("normalises each location independently", () => {
     expect(
-      propertySearchColumns({ city: "Girona", neighborhood: "Santa Eugènia" }),
-    ).toEqual({ citySearch: "girona", neighborhoodSearch: "santa eugenia" });
+      propertySearchColumns({
+        city: "Mijas",
+        province: "Málaga",
+        neighborhood: "La Cala",
+      }),
+    ).toEqual({
+      citySearch: "mijas",
+      provinceSearch: "malaga",
+      neighborhoodSearch: "la cala",
+    });
   });
 
   it("stores no neighbourhood key when there is no neighbourhood", () => {
     for (const neighborhood of [undefined, null, "", "  "]) {
       expect(
-        propertySearchColumns({ city: "Reus", neighborhood })
-          .neighborhoodSearch,
+        propertySearchColumns({
+          city: "Reus",
+          province: "Tarragona",
+          neighborhood,
+        }).neighborhoodSearch,
       ).toBeNull();
     }
   });

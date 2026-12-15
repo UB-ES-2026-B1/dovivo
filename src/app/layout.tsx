@@ -5,6 +5,7 @@ import { Geist } from "next/font/google";
 
 import { AssistantWidget } from "~/app/_components/assistant-widget";
 import { SessionGuard } from "~/app/_components/session-guard";
+import { SiteFooter } from "~/app/_components/site-footer";
 import { SiteHeader } from "~/app/_components/site-header";
 import { auth } from "~/server/auth";
 import { TRPCReactProvider } from "~/trpc/react";
@@ -27,14 +28,14 @@ export default async function RootLayout({
 
   return (
     <html lang="en" className={`${geist.variable}`}>
-      {/* With the help button (signed in), room at the bottom so it never covers the page's last buttons. */}
-      <body
-        className={`min-h-screen bg-slate-50 text-slate-900 ${session ? "pb-20" : ""}`}
-      >
+      <body className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
         <TRPCReactProvider>
           <SessionGuard signedIn={!!session} />
           <SiteHeader />
-          {children}
+          {/* `flex-1` keeps the footer at the bottom of the screen on short pages. */}
+          <div className="flex-1">{children}</div>
+          {/* With the help button (signed in), the footer leaves room so it never covers anything. */}
+          <SiteFooter roomForHelpButton={!!session} />
           {/* Help chatbot (US-24.F1): signed-in users only, as `assistant.chat` requires. */}
           {session && <AssistantWidget />}
         </TRPCReactProvider>

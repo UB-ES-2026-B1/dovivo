@@ -22,8 +22,8 @@
 The backend talks the S3 API (`@aws-sdk/client-s3`), configured with `S3_*` env vars
 (`.env.example`, `src/env.js`). The same code works with AWS S3, Cloudflare R2 or another
 S3-compatible service, so the choice of provider for staging is a devops decision, not a code
-change. The variables are optional: without them the app works and only the photo procedures
-answer `INTERNAL_SERVER_ERROR` ("Photo storage is not configured.").
+change. The variables are optional: without them photo procedures answer `INTERNAL_SERVER_ERROR`
+("Photo storage is not configured.") and accounts with stored files cannot be deleted (see below).
 
 Locally, `pnpm storage:up` starts **RustFS** (S3-compatible) in Docker Compose and
 `pnpm storage:setup` creates the bucket with public reads, CORS and the lifecycle rule for
@@ -45,14 +45,23 @@ possible with a signed URL.
    that listing. The server downloads the file and with **sharp**:
    - checks the real content is JPG/PNG (not the declared type), at most 5 MB and 40 MP;
    - saves a re-encoded copy (upright from EXIF, ≤ 1920 px, **no metadata**: EXIF can carry GPS
-     and camera data) as `properties/<propertyId>/<uuid>-display.<jpg|png>`;
+     and camera data) as `properties/<propertyId>/<uuid>-<attempt>-display.<jpg|png>`;
    - makes a WebP thumbnail inside 640×480 for the cards (US-18.B2),
-     `properties/<propertyId>/<uuid>-thumb.webp`.
+     `properties/<propertyId>/<uuid>-<attempt>-thumb.webp`.
 
-   Then it creates the `PropertyImage` at the next position (the first photo becomes the cover)
-   and deletes the upload. The published files never share a key with the upload, so the signed
-   URL, still valid for a few minutes, can't replace them with an unprocessed file. An invalid
-   file is deleted from the storage.
+   The two `PUT`s share a 20 s deadline starting immediately before the first upload. Both finish
+   **before** the database transaction starts. Under the listing lock, `confirm` checks ownership
+   again, looks for a duplicate and enforces the limit before inserting the `PropertyImage` at
+   the next position (the first photo becomes the cover). All storage cleanup runs outside the
+   transaction. The signed URL can only replace the browser upload, which is deleted after
+   registration or if the file is invalid.
+
+   The upload UUID and extension identify the photo, including older keys without `<attempt>`.
+   Each attempt gets its own random UUID so two requests can neither overwrite each other's
+   copies nor delete them on failure. A duplicate returns the registered photo and discards its
+   own copies. On a failed `PUT` or rollback, remove both attempted keys, keeping the browser
+   upload for retry unless the listing is gone or full. If commit status is uncertain, check
+   the saved key before deleting anything.
 
 ### Uploads never confirmed (#108)
 
@@ -85,6 +94,21 @@ lock the listing's row (`SELECT ... FOR UPDATE`) in their transaction, so change
 listing's photos run one after another: uploads confirmed in parallel get consecutive positions,
 only one becomes the cover, and the 15 limit holds.
 
+### Account deletion (US-07)
+
+`user.deleteAccount` locks the session user first, preventing new listings from referencing
+it, then locks **all** its listings in id order. If account deletion wins the listing lock,
+`confirm` finds no listing and removes its generated pair and the original upload. If `confirm`
+wins, the next query after locking sees the new image (PostgreSQL `READ COMMITTED`).
+
+Before the cascade, collect the distinct `url` and `thumbnailUrl` keys of every owned listing,
+including drafts and soft deletes. Only direct files under the matching `properties/<id>/`
+prefix qualify; external URLs never go to storage. Pending `uploads/` still expire by lifecycle.
+Stage the database changes, then delete files in batches of at most 1,000 **before commit**.
+Even an HTTP 200 response can contain `Errors` for individual keys. Missing configuration
+when keys exist, request failures or partial failures abort the transaction. This preserves
+the account and the full key set so the user can retry; S3 ignores missing objects.
+
 ## Consequences
 
 **Positive**
@@ -96,14 +120,17 @@ only one becomes the cover, and the 15 limit holds.
 
 **Negative / trade-offs**
 
-- `confirm` downloads and processes each photo (a few hundred ms, ≤ 5 MB in memory).
+- `confirm` downloads and processes each photo (a few hundred ms, ≤ 5 MB in memory). Concurrent
+  retries can upload redundant copies. Cleanup is best effort: a crash, failed deletion or
+  unverifiable commit can leave unreferenced files under `properties/`, outside the lifecycle rule.
 - Uploads never confirmed stay in the bucket for 1-2 days, until the lifecycle rule deletes
   them. Every bucket (staging, production) needs that rule: run `pnpm storage:setup` with its
   `S3_*` values, or add it in the provider's dashboard (prefix `uploads/`, expire after 1 day).
   The upload rate limit is in memory, per instance (same limitation as in ADR 0002).
-- Files are deleted from the storage only by `property.photos.delete`. Hard-deleting a listing
-  or an account (cascade) leaves its files: whoever implements US-07 (delete account) must
-  delete them (contract §5).
+- Storage cannot roll back: on a partial failure or failed commit some photos can already be
+  missing until the user retries account deletion. Only the account deletion transaction holds
+  locks during storage I/O (30 s transaction timeout, 20 s deadline for all batches). This avoids a queue
+  for the MVP; very large accounts or slow buckets may need a durable cleanup worker later.
 - Staging needs a bucket, its keys in the App Service settings and CORS for the staging origin
   (`S3_CORS_ORIGINS` + `pnpm storage:setup`, or the provider's dashboard).
 - The full Docker Compose stack (`docker compose up`) doesn't wire the app to the local storage:
