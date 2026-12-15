@@ -97,12 +97,10 @@ model Property {
   latitude     Float?
   longitude    Float?
 
-  // Search keys (US-10): `city` / `neighborhood` in lower case, without accents or punctuation
-  // (see normalizeSearchText). Filled by the API on every write, so "sant marti" finds
-  // "Sant Martí" with a plain indexed equals.
-  // The default only covers an app version older than these columns (see the migration); a
-  // follow-up migration backfills those rows and removes it.
-  citySearch         String  @default("")
+  // Keep the original location names for display. Write the indexed keys via
+  // `propertySearchColumns` so "sant marti" finds "Sant Martí" and "malaga" finds "Málaga".
+  citySearch         String
+  provinceSearch     String
   neighborhoodSearch String?
 
   hasElevator Boolean @default(false)
@@ -128,12 +126,10 @@ model Property {
   @@index([status, listingType, propertyType])
   @@index([status, priceCents])
   @@index([citySearch])
+  @@index([provinceSearch])
   @@index([province])
   @@index([postalCode])
   @@index([neighborhoodSearch])
-  // Used only by the app before US-10 while it is deployed; dropped by a follow-up migration.
-  @@index([city])
-  @@index([neighborhood])
   @@index([latitude, longitude])
   // Default search order (`list`): PUBLISHED listings, newest first, `id` as tie-breaker.
   @@index([status, publishedAt(sort: Desc), id(sort: Desc)])
@@ -281,18 +277,21 @@ model PasswordResetToken {
 
 /// Saved searches and alerts (US-16).
 model SavedSearch {
-  id            String    @id @default(cuid())
-  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  userId        String
-  name          String
+  id                    String    @id @default(cuid())
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId                String
+  name                  String
   // Validate with savedSearchFiltersSchema on write and read (search filters without pagination).
-  filters       Json
-  alertsEnabled Boolean   @default(true)
-  lastAlertedAt DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  filters               Json
+  alertsEnabled         Boolean   @default(true)
+  // Position in (publishedAt, id) order, independent of the listing's lifetime.
+  lastAlertedAt         DateTime?
+  lastAlertedPropertyId String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   @@index([userId])
+  @@index([alertsEnabled, id])
 }
 
 // Necessary for Next auth

@@ -218,6 +218,46 @@ export async function markConversationRead(
  */
 export const RECENT_READ_MS = 5 * 60_000;
 
+/**
+ * Whether the recipient of `message` already knows about it, so it needs no email: they read one of
+ * the sender's messages less than RECENT_READ_MS before it was sent (they have the chat open), or
+ * an earlier unread message of the sender already got an email.
+ *
+ * A message gets an email exactly when it's sent RECENT_READ_MS or more after the recipient's last
+ * read and no unread message sent since then got one. So "an earlier email the recipient hasn't
+ * acted on" is "an unread message sent RECENT_READ_MS or more after the last read", with no column
+ * to track it. Unread messages sent while the chat was open got no email and don't count (#169).
+ * Both checks compare the stored `createdAt` with the same boundary (not `Date.now()`), so they can't
+ * disagree about a message sent right at the boundary.
+ */
+async function recipientIsAware(
+  tx: Pick<AppPrismaClient, "message">,
+  message: { id: string; createdAt: Date },
+  conversationId: string,
+  senderId: string,
+) {
+  const lastRead = await tx.message.findFirst({
+    where: { conversationId, senderId, readAt: { not: null } },
+    orderBy: { readAt: "desc" },
+    select: { readAt: true },
+  });
+  const quietSince = lastRead?.readAt
+    ? new Date(lastRead.readAt.getTime() + RECENT_READ_MS)
+    : null;
+  if (quietSince && message.createdAt < quietSince) return true;
+  const emailed = await tx.message.findFirst({
+    where: {
+      conversationId,
+      senderId,
+      readAt: null,
+      id: { not: message.id },
+      ...(quietSince && { createdAt: { gte: quietSince } }),
+    },
+    select: { id: true },
+  });
+  return emailed !== null;
+}
+
 export async function replyToConversation(
   db: AppPrismaClient,
   userId: string,
@@ -239,25 +279,14 @@ export async function replyToConversation(
         });
       }
       reserved = true;
-      // No email if the recipient is already aware: an earlier message of the sender is still
-      // unread (they got an email for it), or they read one in the last few minutes (chat open).
-      const aware = await tx.message.findFirst({
-        where: {
-          conversationId,
-          senderId: userId,
-          OR: [
-            { readAt: null },
-            { readAt: { gte: new Date(Date.now() - RECENT_READ_MS) } },
-          ],
-        },
-        select: { id: true },
-      });
       const message = await tx.message.create({
         data: { conversationId, senderId: userId, body },
         select: messageSelect,
       });
       await advanceLastMessageAt(tx, conversationId, message.createdAt);
-      if (aware) return { message, notification: null };
+      if (await recipientIsAware(tx, message, conversationId, userId)) {
+        return { message, notification: null };
+      }
 
       const recipient =
         advertiserId === userId ? "interestedUser" : "advertiser";

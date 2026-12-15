@@ -6,9 +6,12 @@ import { useEffect, useRef, useState, useTransition } from "react";
 
 import { propertyTypeLabel } from "~/app/_lib/listing-text";
 import {
+  DEFAULT_SORT,
+  filtersQuery,
   parseSearchParams,
   RESULTS_HEADING_ID,
   searchQuery,
+  sortParam,
   type SearchFormValues,
 } from "~/app/_lib/search-filters";
 import { propertyTypeSchema } from "~/lib/validators/property";
@@ -54,25 +57,43 @@ function NumberField({
  * below reloads without reloading the page. It is also a plain GET form, so it works without
  * JavaScript. When the URL changes from outside (Back, Clear filters, a link) the fields are
  * remounted with `key`, so they show that search; after a search from this form they are kept,
- * so nothing typed in the meantime is lost, and the focus moves to the results.
+ * so nothing typed in the meantime is lost, and the focus moves to the results. A new search keeps
+ * the chosen order (US-11), sent as a hidden field.
  */
-export function SearchFiltersForm({ values }: { values: SearchFormValues }) {
+export function SearchFiltersForm({
+  values,
+  clearHref,
+  hasDefaults,
+}: {
+  values: SearchFormValues;
+  /** The same page without filters, for "Clear filters". */
+  clearHref: string;
+  /**
+   * Whether the bare page applies the user's preferences (US-15). Then an empty search sends
+   * `all=1`, so it shows every home instead of the preferences again.
+   */
+  hasDefaults: boolean;
+}) {
   const router = useRouter();
   const pathname = usePathname();
   const [isPending, startTransition] = useTransition();
   const query = searchQuery(values);
-  const hasFilters = query !== "";
-  // Remounting the fields resets them to `values`. Only done when the URL changes from outside.
-  const [fieldsKey, setFieldsKey] = useState(query);
+  // The order alone is not a filter: no "Clear filters", and changing it doesn't reset the fields.
+  const onlyFilters = filtersQuery(values);
+  const hasFilters = onlyFilters !== "";
+  // Remounting the fields resets them to `values`. Only done when the filters in the URL change
+  // from outside.
+  const [fieldsKey, setFieldsKey] = useState(onlyFilters);
   // Searches sent from this form that haven't reached the URL yet, oldest first.
   const pendingSearches = useRef<string[]>([]);
 
   useEffect(() => {
     const index = pendingSearches.current.indexOf(query);
     if (index === -1) {
-      // Changed from outside (Back, Clear filters, a link): show that search in the fields.
+      // Changed from outside (Back, Clear filters, a link, the sort selector): show that search
+      // in the fields. A new order alone keeps the same key, so nothing typed is lost.
       pendingSearches.current = [];
-      setFieldsKey(query);
+      setFieldsKey(onlyFilters);
       return;
     }
     // One of our searches is on screen. Don't reset the fields: the user may already be typing
@@ -81,7 +102,7 @@ export function SearchFiltersForm({ values }: { values: SearchFormValues }) {
     if (pendingSearches.current.length === 0) {
       document.getElementById(RESULTS_HEADING_ID)?.focus();
     }
-  }, [query]);
+  }, [query, onlyFilters]);
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -114,6 +135,10 @@ export function SearchFiltersForm({ values }: { values: SearchFormValues }) {
       onSubmit={handleSubmit}
       className="mb-8 rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
     >
+      {values.sort !== DEFAULT_SORT && (
+        <input type="hidden" name="sort" value={sortParam(values.sort)} />
+      )}
+      {hasDefaults && <input type="hidden" name="all" value="1" />}
       <div key={fieldsKey} className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div className="col-span-2 sm:col-span-1">
           <label htmlFor="filter-city" className={labelClass}>
@@ -216,7 +241,7 @@ export function SearchFiltersForm({ values }: { values: SearchFormValues }) {
         </button>
         {hasFilters && (
           <Link
-            href={pathname}
+            href={clearHref}
             scroll={false}
             className="text-sm font-medium text-slate-600 hover:text-emerald-700"
           >

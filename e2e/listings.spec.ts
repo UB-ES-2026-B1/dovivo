@@ -60,8 +60,9 @@ test.describe("US-12 Ficha del anuncio", () => {
     await expect(page.locator("main img").first()).toBeVisible(); // galería
     await expect(
       page
+        .getByRole("main")
         .getByRole("button", { name: T.contact })
-        .or(page.getByRole("link", { name: T.contact }))
+        .or(page.getByRole("main").getByRole("link", { name: T.contact }))
         .first(),
     ).toBeVisible();
   });

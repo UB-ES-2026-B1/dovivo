@@ -341,12 +341,13 @@ describe("reply notifications", () => {
       expect(await makeCaller(session(senderId, "Joan")).reply(reply)).toEqual(
         message,
       );
-      expect(tx.message.findFirst).toHaveBeenCalledWith({
-        where: {
-          ...chat,
-          senderId,
-          OR: [{ readAt: null }, { readAt: { gte: expect.any(Date) as Date } }],
-        },
+      expect(tx.message.findFirst).toHaveBeenNthCalledWith(1, {
+        where: { ...chat, senderId, readAt: { not: null } },
+        orderBy: { readAt: "desc" },
+        select: { readAt: true },
+      });
+      expect(tx.message.findFirst).toHaveBeenNthCalledWith(2, {
+        where: { ...chat, senderId, readAt: null, id: { not: message.id } },
         select: { id: true },
       });
       expect(tx.conversation.findUniqueOrThrow).toHaveBeenCalledWith({
@@ -374,37 +375,58 @@ describe("reply notifications", () => {
     },
   );
 
+  /**
+   * Fakes the sender's messages in this chat for the two queries `reply` makes (last read, and an
+   * unread message sent after the quiet period) and `markRead`. Uses fake `Date` timers.
+   */
+  function fakeChatHistory() {
+    const sent: { id: string; createdAt: Date; readAt: Date | null }[] = [];
+    type Where = {
+      readAt: null | { not: null };
+      id?: { not: string };
+      createdAt?: { gte: Date };
+    };
+    tx.message.findFirst.mockImplementation(({ where }: { where: Where }) => {
+      if (where.readAt !== null) {
+        const reads = sent.flatMap(({ readAt }) => (readAt ? [readAt] : []));
+        if (reads.length === 0) return null;
+        return { readAt: new Date(Math.max(...reads.map(Number))) };
+      }
+      const hit = sent.find(
+        ({ id, createdAt, readAt }) =>
+          readAt === null &&
+          id !== where.id?.not &&
+          (!where.createdAt || createdAt >= where.createdAt.gte),
+      );
+      return hit ? { id: hit.id } : null;
+    });
+    tx.message.create.mockImplementation(() => {
+      const message = {
+        ...saved,
+        id: `m${sent.length + 1}`,
+        createdAt: new Date(),
+      };
+      sent.push({ id: message.id, createdAt: message.createdAt, readAt: null });
+      return message;
+    });
+    tx.message.updateMany.mockImplementation(
+      ({ where }: { where: unknown }) => {
+        expect(where).toEqual({
+          ...chat,
+          senderId: saved.senderId,
+          readAt: null,
+        });
+        const unread = sent.filter(({ readAt }) => readAt === null);
+        for (const message of unread) message.readAt = new Date();
+        return { count: unread.length };
+      },
+    );
+  }
+
   it("emails again only once the recipient has read everything and left the chat", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
-      // The sender's messages in this chat, with when the recipient read them.
-      const sent: { readAt: Date | null }[] = [];
-      type ReadFilter = { readAt: null } | { readAt: { gte: Date } };
-      tx.message.findFirst.mockImplementation(
-        ({ where }: { where: { OR: ReadFilter[] } }) => {
-          const [, recent] = where.OR as [unknown, { readAt: { gte: Date } }];
-          const aware = sent.some(
-            ({ readAt }) => readAt === null || readAt >= recent.readAt.gte,
-          );
-          return aware ? { id: "aware" } : null;
-        },
-      );
-      tx.message.create.mockImplementation(() => {
-        sent.push({ readAt: null });
-        return saved;
-      });
-      tx.message.updateMany.mockImplementation(
-        ({ where }: { where: unknown }) => {
-          expect(where).toEqual({
-            ...chat,
-            senderId: saved.senderId,
-            readAt: null,
-          });
-          const unread = sent.filter(({ readAt }) => readAt === null);
-          for (const message of unread) message.readAt = new Date();
-          return { count: unread.length };
-        },
-      );
+      fakeChatHistory();
       const sender = makeCaller();
       const recipient = makeCaller(session("owner_1"));
 
@@ -418,9 +440,60 @@ describe("reply notifications", () => {
       expect(afterResponse).toHaveBeenCalledOnce();
 
       await recipient.markRead(chat);
-      vi.advanceTimersByTime(RECENT_READ_MS + 1);
+      vi.advanceTimersByTime(RECENT_READ_MS);
       await sender.reply(reply); // everything read and nothing for 5 minutes: email
       expect(afterResponse).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("emails a reply sent after the recipient left, even if one sent while the chat was open is unread (#169)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      fakeChatHistory();
+      const sender = makeCaller();
+      const recipient = makeCaller(session("owner_1"));
+
+      vi.setSystemTime(new Date("2026-12-15T09:58:00Z"));
+      await sender.reply(reply); // email
+      vi.setSystemTime(new Date("2026-12-15T10:00:00Z"));
+      await recipient.markRead(chat); // reads it at 10:00 and closes the chat
+      expect(afterResponse).toHaveBeenCalledOnce();
+
+      vi.setSystemTime(new Date("2026-12-15T10:02:00Z"));
+      await sender.reply(reply); // read 2 minutes ago, the chat may still be open: no email
+      expect(afterResponse).toHaveBeenCalledOnce();
+
+      vi.setSystemTime(new Date("2026-12-15T10:30:00Z"));
+      await sender.reply(reply); // the 10:02 one is unread but never got an email: email
+      expect(afterResponse).toHaveBeenCalledTimes(2);
+
+      vi.setSystemTime(new Date("2026-12-15T10:31:00Z"));
+      await sender.reply(reply); // the 10:30 email is still unanswered: no email
+      vi.setSystemTime(new Date("2026-12-15T11:30:00Z"));
+      await sender.reply(reply); // still unanswered, however long it waits: no email
+      expect(afterResponse).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("doesn't email while both participants have the chat open", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      fakeChatHistory();
+      const sender = makeCaller();
+      const recipient = makeCaller(session("owner_1"));
+
+      await sender.reply(reply); // first message of the chat: email
+      for (let i = 0; i < 3; i++) {
+        vi.advanceTimersByTime(5_000); // the chat page polls and marks messages read
+        await recipient.markRead(chat);
+        vi.advanceTimersByTime(25_000);
+        await sender.reply(reply);
+      }
+      expect(afterResponse).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
     }

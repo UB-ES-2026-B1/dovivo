@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 
 import { PropertyGrid } from "~/app/_components/property-grid";
 import { emptyListingsMessage } from "~/app/_lib/listing-text";
@@ -19,17 +18,23 @@ export type PropertyFeedFilters = Omit<Partial<PropertyFilters>, "cursor">;
  * The listing grid with "Load more" (US-09). The first page is prefetched on the server
  * (`PropertyList`), so it is in the HTML; the next pages ask `property.list` again with the
  * previous page's `nextCursor`. With search filters (US-10) it shows the number of results and,
- * if there are none, suggests relaxing the filters.
+ * if there are none, suggests relaxing the filters. The order (US-11) is part of `filters`, so a
+ * new order starts again from the first page and "Load more" keeps it.
  */
 export function PropertyFeed({
   filters,
   signedIn,
+  sortControl,
+  clearHref,
 }: {
   filters: PropertyFeedFilters;
   /** Whether the hearts save the listing or send to the login (US-14.F1). */
   signedIn: boolean;
+  /** The sort selector (US-11.F1), shown next to the results counter. */
+  sortControl?: React.ReactNode;
+  /** The same page without filters, for "Clear filters" when nothing matches. */
+  clearHref: string;
 }) {
-  const pathname = usePathname();
   const [data, query] = api.property.list.useSuspenseInfiniteQuery(filters, {
     getNextPageParam: (lastPage) => lastPage.nextCursor,
   });
@@ -52,7 +57,7 @@ export function PropertyFeed({
         </p>
         {isSearch && (
           <Link
-            href={pathname}
+            href={clearHref}
             scroll={false}
             className="mt-4 inline-block font-medium text-emerald-700 hover:underline"
           >
@@ -65,11 +70,14 @@ export function PropertyFeed({
 
   return (
     <div className="space-y-6">
-      {total !== undefined && (
-        <p aria-live="polite" className="text-sm font-medium text-slate-600">
-          {resultsCountLabel(total)}
-        </p>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {total !== undefined && (
+          <p aria-live="polite" className="text-sm font-medium text-slate-600">
+            {resultsCountLabel(total)}
+          </p>
+        )}
+        {sortControl}
+      </div>
       <PropertyGrid properties={properties} signedIn={signedIn} />
 
       {query.isFetchNextPageError && (
