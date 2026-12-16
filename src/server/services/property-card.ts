@@ -70,10 +70,11 @@ export function withPhotoUrls<
   };
 }
 
-export function toPropertyCard({
+/** Generic so a select that extends the card one (e.g. "my listings") keeps its extra fields. */
+export function toPropertyCard<T extends PropertyCardRow>({
   images,
   ...property
-}: PropertyCardRow): PropertyCard {
+}: T): Omit<T, "images"> & Pick<PropertyCard, "cover"> {
   const cover = images[0];
   return { ...property, cover: cover ? withPhotoUrls(cover) : null };
 }

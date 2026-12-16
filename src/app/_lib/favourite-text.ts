@@ -7,6 +7,27 @@ export type FavouriteAvailability =
 type ListingType = "SALE" | "RENT";
 
 /**
+ * How a saved listing's card looks on the favourites page (US-14.F2, US-20):
+ * - `normal`: available or reserved (it can still be contacted), in colour;
+ * - `greyed`: sold or rented, photo in black and white so it reads as taken at a glance, but it
+ *   still opens;
+ * - `faded`: no longer available (deleted or back to draft), black and white and faded, no link.
+ */
+export function favouriteCardLook(
+  availability: FavouriteAvailability,
+): "normal" | "greyed" | "faded" {
+  switch (availability) {
+    case "AVAILABLE":
+    case "RESERVED":
+      return "normal";
+    case "CLOSED":
+      return "greyed";
+    case "UNAVAILABLE":
+      return "faded";
+  }
+}
+
+/**
  * Where a visitor goes when they press the heart (US-14): the login, and back to the page they
  * were on. `returnTo` goes through `safeCallbackUrl`, so it can never send them to another site.
  */

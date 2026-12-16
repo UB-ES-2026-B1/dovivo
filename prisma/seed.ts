@@ -5,6 +5,9 @@
  *   pnpm db:seed                  # 1,000 listings
  *   pnpm db:seed --count 10000    # benchmark size (contract §8)
  *
+ * On top of `--count`, a fixed block of listings covers every combination people search for in
+ * Barcelona, Sant Cugat del Vallès, Sabadell and Terrassa (#174): see `buildCombinationListings`.
+ *
  * Re-running it replaces the previous seed data: every user with a SEED_EMAIL_DOMAIN email is
  * deleted first, and their listings and photos go with them (cascade). Other data is untouched.
  * The data is generated from a fixed random seed, so every run (and every teammate) gets the same
@@ -244,8 +247,12 @@ function buildProperty(
     address: `${random.pick(STREETS)}, ${random.int(1, 180)}`,
     neighborhood,
     city: place.city,
-    ...propertySearchColumns({ city: place.city, neighborhood }),
     province: place.province,
+    ...propertySearchColumns({
+      city: place.city,
+      province: place.province,
+      neighborhood,
+    }),
     postalCode: `${place.postalCode}${String(random.int(0, 999)).padStart(3, "0")}`,
     hasElevator: random.next() < 0.5,
     hasParking: random.next() < 0.3,
@@ -283,6 +290,148 @@ function buildImages(
   });
 }
 
+/**
+ * Cities with a full set of combinations (#174), with sale and rent prices per m² in euros,
+ * roughly in line with each market.
+ */
+const COMBINATION_CITIES = [
+  {
+    city: "Barcelona",
+    neighborhoods: ["Gràcia", "Eixample", "Sants", "Poblenou", "Sarrià"],
+    sale: [4_000, 6_500],
+    rent: [18, 28],
+  },
+  {
+    city: "Sant Cugat del Vallès",
+    neighborhoods: ["Centre", "Mira-sol", "Valldoreix", "La Floresta"],
+    sale: [3_500, 5_500],
+    rent: [15, 22],
+  },
+  {
+    city: "Sabadell",
+    neighborhoods: ["Centre", "Can Rull", "La Creu Alta"],
+    sale: [2_000, 3_200],
+    rent: [10, 15],
+  },
+  {
+    city: "Terrassa",
+    neighborhoods: ["Centre", "Ca n'Aurell", "Sant Pere"],
+    sale: [1_800, 3_000],
+    rent: [9, 14],
+  },
+] as const;
+
+/**
+ * Published listings covering, in every city above and for sale and rent: flats with 1-5
+ * bedrooms and houses with 2-5, each with 1-3 bathrooms (never more than bedrooms) and with and
+ * without parking, plus a few studios. So a search such as "3 bedrooms, 2 bathrooms and parking
+ * in Sant Cugat" always has results. About 390 listings.
+ *
+ * Generated after the random listings with the same PRNG, so those stay exactly the same.
+ */
+function buildCombinationListings(
+  ownerIds: string[],
+): Prisma.PropertyCreateManyInput[] {
+  const properties: Prisma.PropertyCreateManyInput[] = [];
+  const province = "Barcelona";
+  const add = (
+    place: (typeof COMBINATION_CITIES)[number],
+    listingType: ListingType,
+    propertyType: PropertyType,
+    bedrooms: number,
+    bathrooms: number,
+    hasParking: boolean,
+  ) => {
+    const id = `seed_combo_${String(properties.length + 1).padStart(4, "0")}`;
+    // Neighbourhoods in turn, so each one gets a bit of everything.
+    const neighborhood =
+      place.neighborhoods[properties.length % place.neighborhoods.length]!;
+    const areaM2 =
+      propertyType === "STUDIO"
+        ? random.int(25, 45)
+        : propertyType === "HOUSE"
+          ? 60 + bedrooms * 30 + random.int(0, 40)
+          : 35 + bedrooms * 20 + random.int(0, 15);
+    const [minPerM2, maxPerM2] =
+      listingType === "SALE" ? place.sale : place.rent;
+    const eurosPerM2 = random.int(minPerM2, maxPerM2);
+    const priceCents =
+      listingType === "SALE"
+        ? Math.round((areaM2 * eurosPerM2) / 1_000) * 100_000
+        : Math.round((areaM2 * eurosPerM2) / 10) * 1_000;
+    const createdAt = new Date(now - random.int(1, 90) * DAY_MS);
+    const publishedAt = new Date(
+      Math.floor(
+        (createdAt.getTime() + random.int(0, 48) * HOUR_MS) / HOUR_MS,
+      ) * HOUR_MS,
+    );
+
+    const label = TYPE_LABELS[propertyType];
+    const where = `${neighborhood}, ${place.city}`;
+    const rooms =
+      propertyType === "STUDIO"
+        ? ""
+        : ` de ${bedrooms} ${bedrooms === 1 ? "habitació" : "habitacions"} i ${bathrooms} ${bathrooms === 1 ? "bany" : "banys"}`;
+    const parking = hasParking ? " amb pàrquing" : "";
+
+    properties.push({
+      id,
+      title: `${label}${rooms}${parking} a ${where}`,
+      description: `${label} de ${areaM2} m² a ${where}. Anunci de prova generat pel seed de desenvolupament.`,
+      listingType,
+      propertyType,
+      status: "PUBLISHED",
+      priceCents,
+      bedrooms,
+      bathrooms,
+      areaM2,
+      address: `${random.pick(STREETS)}, ${random.int(1, 180)}`,
+      neighborhood,
+      city: place.city,
+      province,
+      ...propertySearchColumns({ city: place.city, province, neighborhood }),
+      postalCode: `08${String(random.int(0, 999)).padStart(3, "0")}`,
+      hasElevator: propertyType === "APARTMENT" && random.next() < 0.7,
+      hasParking,
+      isFurnished: listingType === "RENT" && random.next() < 0.6,
+      ownerId: random.pick(ownerIds),
+      createdAt,
+      publishedAt,
+      deletedAt: null,
+    });
+  };
+
+  for (const place of COMBINATION_CITIES) {
+    for (const listingType of ["SALE", "RENT"] as const) {
+      for (const propertyType of ["APARTMENT", "HOUSE"] as const) {
+        const minBedrooms = propertyType === "HOUSE" ? 2 : 1;
+        for (let bedrooms = minBedrooms; bedrooms <= 5; bedrooms++) {
+          for (
+            let bathrooms = 1;
+            bathrooms <= Math.min(3, bedrooms);
+            bathrooms++
+          ) {
+            for (const hasParking of [false, true]) {
+              add(
+                place,
+                listingType,
+                propertyType,
+                bedrooms,
+                bathrooms,
+                hasParking,
+              );
+            }
+          }
+        }
+      }
+      for (let i = 0; i < 3; i++) {
+        add(place, listingType, "STUDIO", 0, 1, i === 2);
+      }
+    }
+  }
+  return properties;
+}
+
 async function inBatches<T>(
   rows: T[],
   insert: (batch: T[]) => Promise<unknown>,
@@ -309,10 +458,19 @@ async function main() {
       buildProperty(i, ownerIds),
     );
     const images = properties.flatMap((property) => buildImages(property.id!));
+    // After the random listings, so adding this block didn't change them (same PRNG sequence).
+    const combinations = buildCombinationListings(ownerIds);
+    const combinationImages = combinations.flatMap((property) =>
+      buildImages(property.id!),
+    );
 
     await db.user.createMany({ data: owners });
     await inBatches(properties, (data) => db.property.createMany({ data }));
     await inBatches(images, (data) => db.propertyImage.createMany({ data }));
+    await inBatches(combinations, (data) => db.property.createMany({ data }));
+    await inBatches(combinationImages, (data) =>
+      db.propertyImage.createMany({ data }),
+    );
 
     const visible = properties.filter(
       (p) => p.status === "PUBLISHED" && !p.deletedAt,
@@ -321,7 +479,9 @@ async function main() {
     console.log(
       `Seed: removed ${removed} previous seed users; created ${owners.length} users, ` +
         `${properties.length} listings (${visible} visible in the public listing) and ` +
-        `${images.length} photos in ${seconds}s.`,
+        `${images.length} photos, plus ${combinations.length} listings with every combination ` +
+        `in ${COMBINATION_CITIES.map((place) => place.city).join(", ")} ` +
+        `(${combinationImages.length} photos), in ${seconds}s.`,
     );
   } finally {
     await db.$disconnect();

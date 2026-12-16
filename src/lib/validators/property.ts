@@ -9,6 +9,14 @@ import { normalizeSearchText } from "~/lib/search-text";
  * Keep the enum values aligned with `prisma/schema.prisma`.
  */
 export const listingTypeSchema = z.enum(["SALE", "RENT"]);
+export const propertySortSchema = z.enum([
+  "NEWEST",
+  "PRICE_ASC",
+  "PRICE_DESC",
+  "AREA_DESC",
+]);
+export type PropertySort = z.infer<typeof propertySortSchema>;
+
 export const propertyTypeSchema = z.enum([
   "APARTMENT",
   "HOUSE",
@@ -23,6 +31,40 @@ export const propertyTypeSchema = z.enum([
 export const propertyIdSchema = z.object({
   id: z.string().trim().min(1).max(50),
 });
+
+export const settableListingStatusSchema = z.enum([
+  "PUBLISHED",
+  "RESERVED",
+  "CLOSED",
+]);
+export const setPropertyStatusSchema = propertyIdSchema.extend({
+  status: settableListingStatusSchema,
+});
+export type SetPropertyStatusInput = z.infer<typeof setPropertyStatusSchema>;
+export type SettableListingStatus = z.infer<typeof settableListingStatusSchema>;
+
+/**
+ * Which statuses a listing can come from to reach each target with `property.setStatus` (US-20).
+ * The target itself is left out, so asking for the current status changes nothing. Drafts are
+ * published with `property.publish`, never here.
+ */
+export const listingStatusSources: Record<
+  SettableListingStatus,
+  readonly SettableListingStatus[]
+> = {
+  PUBLISHED: ["RESERVED", "CLOSED"],
+  RESERVED: ["PUBLISHED"],
+  CLOSED: ["PUBLISHED", "RESERVED"],
+};
+
+/** The statuses the owner can move a listing to from `current`, e.g. to show only those buttons. */
+export function nextListingStatuses(
+  current: SettableListingStatus | "DRAFT",
+): SettableListingStatus[] {
+  return settableListingStatusSchema.options.filter((target) =>
+    listingStatusSources[target].some((source) => source === current),
+  );
+}
 
 /** Largest value of a Postgres `integer` column. Bigger numbers would fail in the database. */
 export const DB_INT_MAX = 2_147_483_647;
@@ -40,11 +82,61 @@ const searchableText = (schema: z.ZodString) =>
 /** Integer that fits an `Int` column; `.positive()` / `.nonnegative()` are added per field. */
 const dbIntSchema = z.number().int().max(DB_INT_MAX);
 
+// SORT:id:key. The key is an ISO timestamp, an integer, or "null".
+const cursorPattern = /^([^:]+):([\w-]{1,50}):(.+)$/;
+const cursorTimestamp = z.string().datetime({ precision: 3 });
+const legacyCuid = /^c[a-z0-9]{24}$/;
+const propertyCursorSchema = z
+  .string()
+  .max(100)
+  .transform((token, ctx) => {
+    if (legacyCuid.test(token)) {
+      return { sort: "NEWEST" as const, id: token, key: undefined };
+    }
+    const [, prefix, id, key] = cursorPattern.exec(token) ?? [];
+    const sort = propertySortSchema.options.find((option) => option === prefix);
+    if (sort && id && key) {
+      if (sort === "NEWEST") {
+        if (key === "null") return { sort, id, key: null };
+        if (cursorTimestamp.safeParse(key).success)
+          return { sort, id, key: new Date(key) };
+      } else {
+        if (sort === "AREA_DESC" && key === "null")
+          return { sort, id, key: null };
+        const value = Number(key);
+        if (
+          /^-?\d+$/.test(key) &&
+          value >= -DB_INT_MAX - 1 &&
+          value <= DB_INT_MAX
+        ) {
+          return { sort, id, key: value };
+        }
+      }
+    }
+    ctx.addIssue({ code: "custom", message: "Invalid listing cursor." });
+    return z.NEVER;
+  });
+
 export const propertyFiltersSchema = z.object({
   listingType: listingTypeSchema.optional(),
   propertyType: propertyTypeSchema.optional(),
+  propertyTypes: z
+    .array(propertyTypeSchema)
+    .max(propertyTypeSchema.options.length)
+    .refine((types) => new Set(types).size === types.length, {
+      message: "Choose each property type only once.",
+    })
+    .optional(),
   // City and neighbourhood match ignoring case and accents ("sant marti" finds "Sant Martí").
   city: searchableText(z.string().trim().min(1).max(100)).optional(),
+  // Preserve display spelling in preferences. Normalise only when querying listings.
+  province: z
+    .string()
+    .trim()
+    .max(100)
+    .regex(/[\p{L}\p{N}]/u, "Must contain letters or numbers")
+    .regex(/^[^%_\\]+$/, "Enter a province name.")
+    .optional(),
   neighborhood: searchableText(z.string().trim().min(1).max(100)).optional(),
   // Compared against `Int` columns: a bigger number would make Postgres fail with a 500.
   minPriceCents: dbIntSchema.nonnegative().optional(),
@@ -55,12 +147,14 @@ export const propertyFiltersSchema = z.object({
   maxAreaM2: dbIntSchema.nonnegative().optional(),
   // Only `true` filters (with parking); `false` means "don't care", as an unticked checkbox.
   hasParking: z.boolean().optional(),
+  sort: propertySortSchema.default("NEWEST"),
   limit: z.number().int().min(1).max(50).default(20),
-  cursor: z.string().optional(),
+  cursor: propertyCursorSchema.optional(),
 });
 
-/** Filters stored in SavedSearch.filters: the search filters without pagination state. */
+/** Saved searches describe which listings match, independent of how they are displayed. */
 export const savedSearchFiltersSchema = propertyFiltersSchema.omit({
+  sort: true,
   limit: true,
   cursor: true,
 });
@@ -128,8 +222,19 @@ export const createPropertySchema = z.object({
   isFurnished: z.boolean().optional(),
 });
 
+/**
+ * Edit a listing (US-19). The same fields and rules as publishing (US-17) plus the `id`, and it
+ * replaces the whole listing, as the edit form sends every field: an optional field left out is
+ * cleared (`null`, or `false` for the checkboxes), not kept. Status, owner and dates can't be
+ * changed here.
+ */
+export const updatePropertySchema =
+  propertyIdSchema.merge(createPropertySchema);
+
 export type PropertyIdInput = z.infer<typeof propertyIdSchema>;
-export type PropertyFilters = z.infer<typeof propertyFiltersSchema>;
+export type PropertyFilters = z.input<typeof propertyFiltersSchema>;
+export type ParsedPropertyFilters = z.output<typeof propertyFiltersSchema>;
 export type SavedSearchFilters = z.infer<typeof savedSearchFiltersSchema>;
 /** What the form sends (before the transforms), e.g. for react-hook-form with `zodResolver`. */
 export type CreatePropertyInput = z.input<typeof createPropertySchema>;
+export type UpdatePropertyInput = z.input<typeof updatePropertySchema>;

@@ -1,4 +1,4 @@
-import { type PrismaClient } from "@prisma/client";
+import { type ListingStatus, type PrismaClient } from "@prisma/client";
 import { type TRPCError } from "@trpc/server";
 import { type Session } from "next-auth";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { ZodError } from "zod";
 
 import { validListing } from "~/lib/validators/property.fixtures";
 import { createCaller } from "~/server/api/root";
+import { myListingSelect } from "~/server/services/my-listings";
 import { propertyDetailSelect } from "~/server/services/property-detail";
 
 /**
@@ -147,9 +148,10 @@ describe("property.create", () => {
     areaM2: 80,
     neighborhood: "Vila de Gràcia",
   };
-  // Normalised copies of `city` / `neighborhood` the location filters search on (US-10).
+  // Normalised copies used by the location filters.
   const searchColumns = {
     citySearch: "barcelona",
+    provinceSearch: "barcelona",
     neighborhoodSearch: "vila de gracia",
   };
 
@@ -213,6 +215,7 @@ describe("property.create", () => {
         hasParking: false,
         isFurnished: true,
         citySearch: "barcelona",
+        provinceSearch: "barcelona",
         neighborhoodSearch: null,
         ownerId: "owner_1",
       },
@@ -225,12 +228,15 @@ describe("property.create", () => {
     await makeCaller(ownerSession).property.create({
       ...validListing,
       city: "L’Hospitalet de Llobregat",
+      province: "Málaga",
     });
 
     expect(fakeDb.property.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         city: "L’Hospitalet de Llobregat",
         citySearch: "l'hospitalet de llobregat",
+        province: "Málaga",
+        provinceSearch: "malaga",
         neighborhoodSearch: null,
         ownerId: "owner_1",
       }) as unknown,
@@ -324,6 +330,85 @@ describe("property.publish", () => {
   });
 });
 
+describe("property.setStatus", () => {
+  const id = baseProperty.id;
+
+  it.each([
+    ["PUBLISHED", "RESERVED", "changed"],
+    ["PUBLISHED", "CLOSED", "changed"],
+    ["RESERVED", "PUBLISHED", "changed"],
+    ["RESERVED", "CLOSED", "changed"],
+    ["CLOSED", "PUBLISHED", "changed"],
+    ["CLOSED", "RESERVED", "conflict"],
+    ["DRAFT", "PUBLISHED", "conflict"],
+    ["DRAFT", "RESERVED", "conflict"],
+    ["DRAFT", "CLOSED", "conflict"],
+    ["PUBLISHED", "PUBLISHED", "unchanged"],
+    ["RESERVED", "RESERVED", "unchanged"],
+    ["CLOSED", "CLOSED", "unchanged"],
+  ] as const)("%s → %s: %s", async (source, status, outcome) => {
+    let matched = false;
+    fakeDb.property.updateMany.mockImplementation(
+      ({ where }: { where: { status: { in: ListingStatus[] } } }) => {
+        matched = where.status.in.includes(source);
+        return { count: Number(matched) };
+      },
+    );
+    fakeDb.property.findUnique.mockResolvedValue({
+      ...baseProperty,
+      status: source,
+    });
+
+    const result = makeCaller(ownerSession).property.setStatus({ id, status });
+    if (outcome === "conflict") {
+      await expect(result).rejects.toMatchObject({ code: "CONFLICT" });
+    } else {
+      await expect(result).resolves.toEqual({ id, status });
+    }
+
+    expect(matched).toBe(outcome === "changed");
+    expect(fakeDb.property.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        id,
+        ownerId: ownerSession.user.id,
+        deletedAt: null,
+        status: { in: expect.any(Array) as ListingStatus[] },
+      },
+      data: { status },
+    });
+    expect(fakeDb.property.findUnique).toHaveBeenCalledTimes(matched ? 0 : 1);
+  });
+
+  it.each([
+    ["missing", null, "NOT_FOUND"],
+    ["deleted", { ...baseProperty, deletedAt: new Date() }, "NOT_FOUND"],
+    ["another owner's", baseProperty, "FORBIDDEN"],
+  ])("rejects a %s listing even on a retry", async (_label, row, code) => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 0 });
+    fakeDb.property.findUnique.mockResolvedValue(row);
+    await expect(
+      makeCaller(otherSession).property.setStatus({ id, status: "PUBLISHED" }),
+    ).rejects.toMatchObject({ code });
+  });
+
+  it("requires a session and a valid target status and id", async () => {
+    await expect(
+      makeCaller(null).property.setStatus({ id, status: "RESERVED" }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    const caller = makeCaller(ownerSession);
+    for (const status of ["DRAFT", "SOLD", "RENTED"]) {
+      await expect(
+        // @ts-expect-error Exercise invalid inputs sent over the wire.
+        caller.property.setStatus({ id, status }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    await expect(
+      caller.property.setStatus({ id: " ", status: "CLOSED" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fakeDb.property.updateMany).not.toHaveBeenCalled();
+  });
+});
+
 describe("protectedProcedure", () => {
   it("returns UNAUTHORIZED without a session", async () => {
     await expect(makeCaller(null).property.mine()).rejects.toMatchObject({
@@ -334,20 +419,286 @@ describe("protectedProcedure", () => {
 });
 
 describe("property.mine", () => {
-  it("excludes soft-deleted listings", async () => {
+  it("lists only the user's listings in any status, excluding soft-deleted ones, last edited first", async () => {
     fakeDb.property.findMany.mockResolvedValue([]);
 
     await makeCaller(ownerSession).property.mine();
 
-    expect(fakeDb.property.findMany).toHaveBeenCalledWith(
+    expect(fakeDb.property.findMany).toHaveBeenCalledWith({
+      where: { ownerId: "owner_1", deletedAt: null },
+      select: myListingSelect,
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+    });
+  });
+
+  it("returns cards with status, dates and the cover, without internal columns", async () => {
+    const updatedAt = new Date("2026-11-30T10:00:00Z");
+    fakeDb.property.findMany.mockResolvedValue([
+      {
+        id: "prop_1",
+        title: "Pis",
+        status: "DRAFT",
+        createdAt: updatedAt,
+        updatedAt,
+        publishedAt: null,
+        images: [
+          {
+            url: "https://cdn/a.jpg",
+            thumbnailUrl: null,
+            alt: null,
+            width: 1,
+            height: 1,
+          },
+        ],
+      },
+      { id: "prop_2", title: "Casa", status: "CLOSED", images: [] },
+    ]);
+
+    const [draft, closed] = await makeCaller(ownerSession).property.mine();
+
+    expect(draft).toMatchObject({
+      id: "prop_1",
+      status: "DRAFT",
+      updatedAt,
+      publishedAt: null,
+      cover: { thumbnailUrl: null },
+    });
+    expect(draft).not.toHaveProperty("images");
+    expect(closed).toMatchObject({ status: "CLOSED", cover: null });
+    // The select is what keeps internal columns out of the response.
+    expect(myListingSelect).not.toHaveProperty("ownerId");
+    expect(myListingSelect).not.toHaveProperty("deletedAt");
+    expect(myListingSelect).not.toHaveProperty("address");
+  });
+});
+
+describe("property.update", () => {
+  const edit = { id: "prop_1", ...validListing };
+  // Optional fields the form left empty: cleared, not kept (`undefined` would keep them).
+  const cleared = {
+    bedrooms: null,
+    bathrooms: null,
+    areaM2: null,
+    floor: null,
+    neighborhood: null,
+    postalCode: null,
+    hasElevator: false,
+    hasParking: false,
+    isFurnished: false,
+  };
+
+  it("returns UNAUTHORIZED without a session and never writes", async () => {
+    await expect(makeCaller(null).property.update(edit)).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    expect(fakeDb.property.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("replaces the listing atomically, scoped to its owner, and returns it", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 1 });
+    fakeDb.property.findUniqueOrThrow.mockResolvedValue(baseProperty);
+
+    await expect(
+      makeCaller(ownerSession).property.update(edit),
+    ).resolves.toEqual(baseProperty);
+
+    expect(fakeDb.property.updateMany).toHaveBeenCalledWith({
+      where: { id: "prop_1", ownerId: "owner_1", deletedAt: null },
+      data: {
+        ...validListing,
+        ...cleared,
+        citySearch: "barcelona",
+        provinceSearch: "barcelona",
+        neighborhoodSearch: null,
+      },
+    });
+  });
+
+  it("saves the optional fields and recomputes the search keys (US-10)", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 1 });
+    fakeDb.property.findUniqueOrThrow.mockResolvedValue(baseProperty);
+
+    await makeCaller(ownerSession).property.update({
+      ...edit,
+      city: "L’Hospitalet de Llobregat",
+      province: "CÁDIZ",
+      neighborhood: "Santa Eulàlia",
+      bedrooms: 2,
+      floor: "",
+      hasParking: true,
+    });
+
+    expect(fakeDb.property.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { ownerId: "owner_1", deletedAt: null },
+        data: expect.objectContaining({
+          bedrooms: 2,
+          floor: null,
+          hasParking: true,
+          hasElevator: false,
+          citySearch: "l'hospitalet de llobregat",
+          province: "CÁDIZ",
+          provinceSearch: "cadiz",
+          neighborhoodSearch: "santa eulalia",
+        }) as unknown,
+      }),
+    );
+  });
+
+  it("never writes the owner, status or dates sent in the body", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 1 });
+    fakeDb.property.findUniqueOrThrow.mockResolvedValue(baseProperty);
+
+    // Not allowed by the input type; a hand-crafted request could still send them.
+    const input = {
+      ...edit,
+      ownerId: "owner_1",
+      status: "PUBLISHED",
+      publishedAt: new Date(),
+      deletedAt: null,
+    } as typeof edit;
+    await makeCaller(ownerSession).property.update(input);
+
+    const [[{ data }]] = fakeDb.property.updateMany.mock.calls as [
+      [{ data: Record<string, unknown> }],
+    ];
+    for (const key of ["ownerId", "status", "publishedAt", "deletedAt", "id"]) {
+      expect(data).not.toHaveProperty(key);
+    }
+  });
+
+  it("validates like create: BAD_REQUEST and no write for an invalid listing", async () => {
+    await expect(
+      makeCaller(ownerSession).property.update({ ...edit, priceCents: 0 }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      makeCaller(ownerSession).property.update({ ...edit, id: "" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fakeDb.property.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("returns NOT_FOUND for a missing or soft-deleted listing", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 0 });
+    fakeDb.property.findUnique.mockResolvedValueOnce(null);
+    fakeDb.property.findUnique.mockResolvedValueOnce({
+      ownerId: "owner_1",
+      deletedAt: new Date(),
+    });
+
+    for (let i = 0; i < 2; i++) {
+      await expect(
+        makeCaller(ownerSession).property.update(edit),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+    expect(fakeDb.property.findUniqueOrThrow).not.toHaveBeenCalled();
+  });
+
+  it("returns FORBIDDEN when the listing belongs to someone else", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 0 });
+    fakeDb.property.findUnique.mockResolvedValue({
+      ownerId: "owner_1",
+      deletedAt: null,
+    });
+
+    await expect(
+      makeCaller(otherSession).property.update(edit),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(fakeDb.property.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "prop_1", ownerId: "user_2", deletedAt: null },
       }),
     );
   });
 });
 
+describe("property.delete", () => {
+  it("returns UNAUTHORIZED without a session and never writes", async () => {
+    await expect(
+      makeCaller(null).property.delete({ id: "prop_1" }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(fakeDb.property.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("soft-deletes atomically, scoped to its owner, and never removes the row", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 1 });
+
+    await expect(
+      makeCaller(ownerSession).property.delete({ id: "prop_1" }),
+    ).resolves.toEqual({ id: "prop_1" });
+
+    expect(fakeDb.property.updateMany).toHaveBeenCalledWith({
+      where: { id: "prop_1", ownerId: "owner_1", deletedAt: null },
+      data: { deletedAt: expect.any(Date) as Date },
+    });
+  });
+
+  it("returns NOT_FOUND when it is already deleted", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 0 });
+    fakeDb.property.findUnique.mockResolvedValue({
+      ownerId: "owner_1",
+      deletedAt: new Date(),
+    });
+
+    await expect(
+      makeCaller(ownerSession).property.delete({ id: "prop_1" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("returns FORBIDDEN when the listing belongs to someone else", async () => {
+    fakeDb.property.updateMany.mockResolvedValue({ count: 0 });
+    fakeDb.property.findUnique.mockResolvedValue({
+      ownerId: "owner_1",
+      deletedAt: null,
+    });
+
+    await expect(
+      makeCaller(otherSession).property.delete({ id: "prop_1" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+});
+
 describe("property.list", () => {
+  it("returns BAD_REQUEST for an unknown sort without querying", async () => {
+    await expect(
+      // @ts-expect-error Exercise an invalid input sent over the wire.
+      makeCaller(null).property.list({ sort: "OLDEST" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fakeDb.property.findMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "",
+    "legacy_id",
+    "NEWEST:",
+    "NEWEST:p:1",
+    "PRICE_ASC:p1:120",
+    "OLDEST:p1:120",
+    "NEWEST:p1:not-a-date",
+    "PRICE_ASC:p1:null",
+    "AREA_DESC:p1:2147483648",
+  ])(
+    "returns BAD_REQUEST for a malformed or mismatched cursor (%j) without querying",
+    async (cursor) => {
+      await expect(
+        makeCaller(null).property.list({ cursor }),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+      expect(fakeDb.property.findMany).not.toHaveBeenCalled();
+      expect(fakeDb.property.count).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects a bare cuid under any sort other than NEWEST", async () => {
+    await expect(
+      makeCaller(null).property.list({
+        sort: "PRICE_ASC",
+        cursor: "cm12345678901234567890123",
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fakeDb.property.findUnique).not.toHaveBeenCalled();
+    expect(fakeDb.property.findMany).not.toHaveBeenCalled();
+  });
+
   it("is public and returns cards with a cover instead of the image list", async () => {
     fakeDb.property.findMany.mockResolvedValue([
       {

@@ -22,7 +22,7 @@ import { type RateLimiter } from "~/server/services/rate-limit";
  */
 
 type TransactionDb = {
-  conversation: Pick<AppPrismaClient["conversation"], "upsert">;
+  conversation: Pick<AppPrismaClient["conversation"], "upsert" | "updateMany">;
   message: Pick<AppPrismaClient["message"], "create">;
 };
 
@@ -45,10 +45,25 @@ export type StartConversationResult = {
   message: { id: string; body: string; createdAt: Date };
 };
 
+/** Compare at write time: another send may already have committed a newer message. */
+export function advanceLastMessageAt(
+  tx: { conversation: Pick<AppPrismaClient["conversation"], "updateMany"> },
+  id: string,
+  createdAt: Date,
+) {
+  return tx.conversation.updateMany({
+    where: {
+      id,
+      OR: [{ lastMessageAt: null }, { lastMessageAt: { lt: createdAt } }],
+    },
+    data: { lastMessageAt: createdAt },
+  });
+}
+
 /**
  * Sends a message to the advertiser of a listing (`conversation.start`):
  * 1. `NOT_FOUND` if the user couldn't open the listing (missing, deleted, someone else's draft),
- *    as `property.byId`; `FORBIDDEN` if it is their own listing (US-21).
+ *    as `property.byId`; `FORBIDDEN` for their own listing; `CONFLICT` for a closed listing.
  * 2. `TOO_MANY_REQUESTS` past the user's message limit (checked after 1, so refused requests
  *    don't use it up).
  * 3. In one transaction: creates the conversation if it doesn't exist, adds the message and
@@ -82,6 +97,13 @@ export async function startConversation(
     });
   }
 
+  if (property.status === "CLOSED") {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "This listing is closed and no longer accepts new contacts.",
+    });
+  }
+
   if (!rateLimiter.check(sender.id).allowed) {
     throw new TRPCError({
       code: "TOO_MANY_REQUESTS",
@@ -108,9 +130,8 @@ export async function startConversation(
           // Must be the listing's owner: the composite foreign key to Property(id, ownerId)
           // rejects anything else.
           advertiserId: advertiser.id,
-          lastMessageAt: sentAt,
         },
-        update: { lastMessageAt: sentAt },
+        update: { updatedAt: sentAt },
         select: { id: true },
       });
       const message = await tx.message.create({
@@ -122,6 +143,7 @@ export async function startConversation(
         },
         select: { id: true, body: true, createdAt: true },
       });
+      await advanceLastMessageAt(tx, conversation.id, message.createdAt);
       return { conversationId: conversation.id, message };
     });
   } catch (error) {

@@ -17,6 +17,8 @@ export type RateLimiter = {
   check(key: string): RateLimitResult;
   /** Hands back one call counted by `check` in the current window (no-op once it has ended). */
   refund(key: string): void;
+  /** Clear just this key's counter, e.g. after the owner has recovered the account. */
+  resetKey(key: string): void;
   /** Forget all counters. Meant for tests. */
   reset(): void;
 };
@@ -72,6 +74,9 @@ export function createRateLimiter({
       if (current && current.resetAt > now() && current.count > 0) {
         current.count -= 1;
       }
+    },
+    resetKey(key) {
+      windows.delete(key);
     },
     reset() {
       windows.clear();
@@ -212,7 +217,7 @@ export function getClientIp(
 }
 
 /**
- * Messages to advertisers (`conversation.start`, US-21) allowed per user per window. Each one
+ * Only `conversation.start` counts against this quota, including repeat contacts. Each call
  * sends an email, so this stops one account from spamming advertisers through dovivo. 20 an hour
  * is far more than a buyer asking about homes needs.
  */
@@ -222,4 +227,46 @@ export const MESSAGES_WINDOW_MS = 60 * 60 * 1000;
 export const messageRateLimiter = createRateLimiter({
   limit: MESSAGES_PER_USER_LIMIT,
   windowMs: MESSAGES_WINDOW_MS,
+});
+
+/** Contact form submissions per trusted IP, or per signed-in user if the IP is unknown. */
+export const CONTACT_PER_IP_LIMIT = 5;
+export const CONTACT_WINDOW_MS = FIFTEEN_MINUTES_MS;
+
+export const contactRateLimiter = createRateLimiter({
+  limit: CONTACT_PER_IP_LIMIT,
+  windowMs: CONTACT_WINDOW_MS,
+});
+
+/** Recovery requests count even when the account doesn't exist or email delivery fails. */
+export const FORGOT_PASSWORD_PER_IP_LIMIT = 15;
+export const FORGOT_PASSWORD_PER_EMAIL_LIMIT = 3;
+export const forgotPasswordLimiters = {
+  perIp: createRateLimiter({
+    limit: FORGOT_PASSWORD_PER_IP_LIMIT,
+    windowMs: FIFTEEN_MINUTES_MS,
+  }),
+  perEmail: createRateLimiter({
+    limit: FORGOT_PASSWORD_PER_EMAIL_LIMIT,
+    windowMs: FIFTEEN_MINUTES_MS,
+  }),
+};
+
+/** Replies across a user's chats have a separate quota from email-triggering contacts. */
+export const REPLIES_PER_USER_LIMIT = 120;
+export const replyRateLimiter = createRateLimiter({
+  limit: REPLIES_PER_USER_LIMIT,
+  windowMs: MESSAGES_WINDOW_MS,
+});
+
+/**
+ * Messages to the assistant (US-24) per user per day. Every message is a paid call to the
+ * language model, so this caps what one account can spend (on top of the spend limit of the API
+ * workspace). 30 a day is plenty for questions about how dovivo works.
+ */
+export const ASSISTANT_PER_USER_LIMIT = 30;
+export const ASSISTANT_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const assistantRateLimiter = createRateLimiter({
+  limit: ASSISTANT_PER_USER_LIMIT,
+  windowMs: ASSISTANT_WINDOW_MS,
 });

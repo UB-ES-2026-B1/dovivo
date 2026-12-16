@@ -8,6 +8,7 @@ import {
   parseWholeNumber,
   readPropertyForm,
   toFormErrors,
+  toPropertyFormValues,
 } from "./property-form";
 
 /** A valid form, as the browser sends it (checkboxes only when ticked). */
@@ -210,5 +211,63 @@ describe("readPropertyForm", () => {
   it("ignores fields that aren't in the form, like an owner id", () => {
     const { input } = readPropertyForm(validForm({ ownerId: "someone-else" }));
     expect(input).not.toHaveProperty("ownerId");
+  });
+});
+
+describe("toPropertyFormValues", () => {
+  const listing = {
+    title: "Bright flat near the beach",
+    listingType: "SALE",
+    propertyType: "APARTMENT",
+    priceCents: 25_000_000,
+    areaM2: 85,
+    bedrooms: 0,
+    bathrooms: null,
+    floor: null,
+    address: "Carrer de Mallorca 120",
+    neighborhood: "Eixample",
+    city: "Barcelona",
+    province: "Barcelona",
+    postalCode: null,
+    description:
+      "A bright flat with a balcony, close to the beach and the metro.",
+    hasElevator: true,
+    hasParking: false,
+    isFurnished: false,
+  };
+
+  it("prefills the form: euros for the price, empty for what the listing doesn't have", () => {
+    expect(toPropertyFormValues(listing)).toEqual({
+      ...listing,
+      price: "250000",
+      areaM2: "85",
+      // A studio has 0 bedrooms: a real value, not "not given".
+      bedrooms: "0",
+      bathrooms: "",
+      floor: "",
+      postalCode: "",
+      priceCents: undefined,
+    });
+  });
+
+  it("reads back as the same listing when the user changes nothing", () => {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(toPropertyFormValues(listing))) {
+      if (typeof value === "boolean") {
+        if (value) form.set(key, "on");
+      } else {
+        form.set(key, value);
+      }
+    }
+
+    const { input, fieldErrors } = readPropertyForm(form);
+
+    expect(fieldErrors).toBeUndefined();
+    expect(createPropertySchema.parse(input)).toEqual({
+      ...listing,
+      bathrooms: undefined,
+      hasParking: false,
+      isFurnished: false,
+    });
   });
 });

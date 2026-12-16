@@ -1,9 +1,11 @@
 import { TRPCError } from "@trpc/server";
 import { type Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 
 import { FavouriteButton } from "~/app/_components/favourite-button";
+import { secondaryActionClass } from "~/app/_lib/action-styles";
 import {
   cardLocation,
   detailAmenities,
@@ -13,6 +15,8 @@ import {
   listingTypeLabel,
   propertyTypeLabel,
 } from "~/app/_lib/listing-text";
+import { editListingHref } from "~/app/_lib/my-listings";
+import { DeleteListingButton } from "~/app/my-listings/delete-listing-button";
 import { AdvertiserCard } from "~/app/properties/[id]/advertiser-card";
 import { PhotoGallery } from "~/app/properties/[id]/photo-gallery";
 import { formatPrice } from "~/lib/format";
@@ -65,6 +69,7 @@ export default async function PropertyPage({ params }: Props) {
   // So the heart shows whether it is saved in the first HTML too (US-14.F1).
   if (session) await api.favourite.ids.prefetch();
 
+  const isOwner = session?.user.id === property.owner.id;
   const facts = detailFacts(property);
   const amenities = detailAmenities(property);
   const notice = listingStatusNotice(property.status, property.listingType);
@@ -172,10 +177,38 @@ export default async function PropertyPage({ params }: Props) {
               <p className="text-sm text-slate-500">Price</p>
               <p className="mt-1 text-3xl font-bold text-slate-900">{price}</p>
             </div>
+            {/* Only the owner sees how to manage the listing (US-19.F2). */}
+            {isOwner && (
+              <section
+                aria-labelledby="manage-heading"
+                className="rounded-xl border border-slate-200 bg-white p-5"
+              >
+                <h2
+                  id="manage-heading"
+                  className="text-sm font-medium text-slate-500"
+                >
+                  Your listing
+                </h2>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Link
+                    href={editListingHref(property.id)}
+                    aria-label={`Edit "${property.title}"`}
+                    className={secondaryActionClass}
+                  >
+                    Edit
+                  </Link>
+                  <DeleteListingButton
+                    propertyId={property.id}
+                    title={property.title}
+                  />
+                </div>
+              </section>
+            )}
             <AdvertiserCard
               owner={property.owner}
               propertyId={property.id}
               viewerId={session?.user.id}
+              closed={property.status === "CLOSED"}
             />
           </aside>
         </div>

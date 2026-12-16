@@ -11,7 +11,7 @@ import { type ConversationsDb, startConversation } from "./conversations";
  */
 
 const tx = {
-  conversation: { upsert: vi.fn() },
+  conversation: { upsert: vi.fn(), updateMany: vi.fn() },
   message: { create: vi.fn() },
 };
 const fakeDb = {
@@ -113,16 +113,23 @@ describe("startConversation: access", () => {
     expect(rateLimiter.check).not.toHaveBeenCalled();
   });
 
-  it.each(["RESERVED", "CLOSED"])(
-    "accepts a %s listing (its detail page still opens)",
-    async (status) => {
-      fakeDb.property.findUnique.mockResolvedValue(listing({ status }));
+  it("accepts new contacts for a reserved listing", async () => {
+    fakeDb.property.findUnique.mockResolvedValue(
+      listing({ status: "RESERVED" }),
+    );
+    await expect(start()).resolves.toMatchObject({ conversationId: "conv_1" });
+  });
 
-      await expect(start()).resolves.toMatchObject({
-        conversationId: "conv_1",
-      });
-    },
-  );
+  it("rejects new contacts for a closed listing before charging quota or sending", async () => {
+    fakeDb.property.findUnique.mockResolvedValue(listing({ status: "CLOSED" }));
+    await expect(start()).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "This listing is closed and no longer accepts new contacts.",
+    });
+    expect(rateLimiter.check).not.toHaveBeenCalled();
+    expect(fakeDb.$transaction).not.toHaveBeenCalled();
+    expect(email.send).not.toHaveBeenCalled();
+  });
 });
 
 describe("startConversation: saving the message", () => {
@@ -132,8 +139,8 @@ describe("startConversation: saving the message", () => {
     const [upsert] = tx.conversation.upsert.mock.calls[0] as [
       {
         where: unknown;
-        create: { lastMessageAt: Date };
-        update: { lastMessageAt: Date };
+        create: unknown;
+        update: { updatedAt: Date };
       },
     ];
     expect(upsert).toMatchObject({
@@ -150,9 +157,16 @@ describe("startConversation: saving the message", () => {
       },
       select: { id: true },
     });
-    const sentAt = upsert.create.lastMessageAt;
+    const sentAt = upsert.update.updatedAt;
     expect(sentAt).toBeInstanceOf(Date);
-    expect(upsert.update).toEqual({ lastMessageAt: sentAt });
+    expect(upsert.update).not.toHaveProperty("lastMessageAt");
+    expect(tx.conversation.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "conv_1",
+        OR: [{ lastMessageAt: null }, { lastMessageAt: { lt: sentAt } }],
+      },
+      data: { lastMessageAt: sentAt },
+    });
 
     expect(tx.message.create).toHaveBeenCalledWith({
       data: {

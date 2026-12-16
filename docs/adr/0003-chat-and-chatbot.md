@@ -68,6 +68,24 @@ Covered by **contract §9** (options A–E, costs, risks). Proposed option: **D,
 search"** (`assistant.search` turns free text into `property.list` filters), **post-MVP**, to
 be debated with the team. No model or table is needed for it now.
 
+**Update (2026-12, US-24.B1 #170):** built in two steps. First **option C**: `assistant.chat`
+answers from a FAQ kept in the repository and, when the FAQ doesn't cover a question, says
+so and suggests the contact form (US-25). Option D (searching real listings) follows in
+US-24.B2 (#172) on top of it.
+
+- **Provider behind an interface, chosen with `ASSISTANT_PROVIDER`** (option E of the
+  contract for development): `ollama` runs an open model on the developer's machine, free and
+  without sending data out; `anthropic` uses the Claude API in staging and production. Tests
+  use a fake, so CI needs no key.
+- **Model:** Claude Haiku 5.5 by default (`ASSISTANT_MODEL` overrides it), with low effort and
+  a 1024-token cap: FAQ answers need no deep reasoning. About 4,000 input and 300 output tokens
+  per message cost roughly $0.0006, so even a small budget covers the expected use.
+- **Cost control:** 30 messages per user per day in the app, plus a Claude Console workspace
+  for dovivo with a monthly spend limit. Reaching it only turns the assistant off.
+- **No stored conversations:** the widget sends the whole conversation (max 20 messages) on
+  each turn. Nothing new in the database, and no personal data of other users reaches the
+  model. Logs never include the conversation.
+
 ## Consequences
 
 - US-21 needs only the two tables, `conversation.start` and the T-16 email service: no new infra.

@@ -3,18 +3,22 @@ import { describe, expect, it } from "vitest";
 import {
   createPropertySchema,
   DB_INT_MAX,
+  listingStatusSources,
+  nextListingStatuses,
   propertyFiltersSchema,
   savedSearchFiltersSchema,
+  updatePropertySchema,
 } from "./property";
 import { validListing } from "./property.fixtures";
 
 describe("savedSearchFiltersSchema", () => {
-  it("keeps the search filters but drops pagination state", () => {
+  it("keeps the search filters but drops sort and pagination state", () => {
     const parsed = savedSearchFiltersSchema.parse({
       listingType: "RENT",
       city: "Barcelona",
       maxPriceCents: 150_000,
       limit: 20,
+      sort: "PRICE_ASC",
       cursor: "prop_1",
     });
 
@@ -27,6 +31,17 @@ describe("savedSearchFiltersSchema", () => {
 });
 
 describe("propertyFiltersSchema", () => {
+  it("defaults to NEWEST", () => {
+    expect(propertyFiltersSchema.parse({}).sort).toBe("NEWEST");
+  });
+
+  it.each(["NEWEST", "PRICE_ASC", "PRICE_DESC", "AREA_DESC"])(
+    "accepts %s",
+    (sort) => {
+      expect(propertyFiltersSchema.parse({ sort }).sort).toBe(sort);
+    },
+  );
+
   it.each([
     "minPriceCents",
     "maxPriceCents",
@@ -230,5 +245,54 @@ describe("createPropertySchema", () => {
       publishedAt: new Date(),
     });
     expect(parsed).toEqual(validListing);
+  });
+});
+
+describe("updatePropertySchema", () => {
+  it("is the publish schema plus the id, stripping fields the client must not set", () => {
+    const parsed = updatePropertySchema.parse({
+      id: " prop_1 ",
+      ...validListing,
+      ownerId: "someone_else",
+      status: "PUBLISHED",
+      deletedAt: null,
+    });
+    expect(parsed).toEqual({ id: "prop_1", ...validListing });
+  });
+
+  it("requires the id and applies the publish rules", () => {
+    expect(updatePropertySchema.safeParse(validListing).success).toBe(false);
+    expect(
+      updatePropertySchema.safeParse({
+        id: "prop_1",
+        ...validListing,
+        title: "Pis",
+      }).success,
+    ).toBe(false);
+    expect(
+      updatePropertySchema.safeParse({
+        id: "prop_1",
+        ...validListing,
+        postalCode: "99999",
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("nextListingStatuses", () => {
+  it.each([
+    ["DRAFT", []],
+    ["PUBLISHED", ["RESERVED", "CLOSED"]],
+    ["RESERVED", ["PUBLISHED", "CLOSED"]],
+    ["CLOSED", ["PUBLISHED"]],
+  ] as const)("from %s offers %j", (current, expected) => {
+    expect(nextListingStatuses(current)).toEqual(expected);
+  });
+
+  it("never offers the current status or a draft as a target", () => {
+    for (const [target, sources] of Object.entries(listingStatusSources)) {
+      expect(sources).not.toContain(target);
+      expect(sources).not.toContain("DRAFT");
+    }
   });
 });

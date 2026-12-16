@@ -5,6 +5,7 @@ import {
   availabilityLabel,
   canOpenFavourite,
   type FavouriteAvailability,
+  favouriteCardLook,
 } from "~/app/_lib/favourite-text";
 import { cardFeatures, cardLocation } from "~/app/_lib/listing-text";
 import { formatPrice } from "~/lib/format";
@@ -15,6 +16,13 @@ export type PropertyCardData =
     /** Only on the favourites page (US-14.F2): marks the listings that can't be visited as usual. */
     availability?: FavouriteAvailability;
   };
+
+/** Sold or rented in black and white (US-20); no longer available also faded (US-14.F2). */
+const PHOTO_CLASS = {
+  normal: "",
+  greyed: "grayscale",
+  faded: "opacity-50 grayscale",
+} as const;
 
 const cardClass =
   "group flex h-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm";
@@ -38,6 +46,7 @@ export function PropertyCard({
   const availability = property.availability ?? "AVAILABLE";
   const badge = availabilityLabel(availability, property.listingType);
   const canOpen = canOpenFavourite(availability);
+  const look = favouriteCardLook(availability);
 
   const content = (
     <>
@@ -53,7 +62,7 @@ export function PropertyCard({
             width={cover.width ?? undefined}
             height={cover.height ?? undefined}
             loading="lazy"
-            className={`h-full w-full object-cover ${canOpen ? "" : "opacity-50 grayscale"}`}
+            className={`h-full w-full object-cover ${PHOTO_CLASS[look]}`}
           />
         ) : (
           <div className="flex h-full items-center justify-center text-sm text-slate-400">
@@ -62,7 +71,7 @@ export function PropertyCard({
         )}
         {badge && (
           <span
-            className={`absolute top-3 left-3 rounded-full px-3 py-1 text-xs font-semibold ${canOpen ? "bg-amber-100 text-amber-900" : "bg-slate-800 text-white"}`}
+            className={`absolute top-3 left-3 rounded-full px-3 py-1 text-xs font-semibold ${look === "normal" ? "bg-amber-100 text-amber-900" : "bg-slate-800 text-white"}`}
           >
             {badge}
           </span>

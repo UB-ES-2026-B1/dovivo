@@ -18,7 +18,7 @@ export function formatPrice(
   const formatted = new Intl.NumberFormat(locale, {
     style: "currency",
     currency,
-    maximumFractionDigits: 0,
+    maximumFractionDigits: priceCents % 100 === 0 ? 0 : 2,
   }).format(priceCents / 100);
 
   return listingType === "RENT" ? `${formatted}/month` : formatted;

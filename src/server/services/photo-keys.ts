@@ -8,9 +8,9 @@ import { type PhotoMimeType } from "~/lib/validators/photo";
  * without touching the database. Seed photos are full `https://` URLs and are returned as they are.
  *
  * Keys always use `/` (they are object names, not file paths):
- *   uploads/<propertyId>/<uuid>.jpg             upload as sent by the browser, deleted on confirm
- *   properties/<propertyId>/<uuid>-display.jpg  re-encoded photo for the detail page (`url`)
- *   properties/<propertyId>/<uuid>-thumb.webp   thumbnail for the cards (`thumbnailUrl`)
+ *   uploads/<propertyId>/<uuid>.jpg                       browser upload, deleted on confirm
+ *   properties/<propertyId>/<uuid>-<attempt>-display.jpg  re-encoded photo (`url`)
+ *   properties/<propertyId>/<uuid>-<attempt>-thumb.webp   thumbnail (`thumbnailUrl`)
  * The published files never share a key with the upload, so the signed upload URL (valid for a
  * few minutes) can't overwrite what is shown.
  *
@@ -56,7 +56,25 @@ export function isPhotoKeyOf(propertyId: string, key: string): boolean {
   return new RegExp(`^${UUID}\\.(jpg|png)$`).test(key.slice(prefix.length));
 }
 
-/** `uploads/<propertyId>/<uuid>.<ext>` → `properties/<propertyId>/<uuid><ending>`. */
+/**
+ * Concurrent confirms must never overwrite or delete each other's files. Match by upload UUID
+ * and format (including older names without an attempt UUID), but write a fresh pair each time.
+ */
+export function newPhotoPublication(uploadKey: string) {
+  const dot = uploadKey.lastIndexOf(".");
+  const extension = uploadKey.slice(dot);
+  const attemptKey = `${uploadKey.slice(0, dot)}-${randomUUID()}${extension}`;
+  return {
+    displayKey: displayKeyFor(attemptKey),
+    thumbnailKey: thumbnailKeyFor(attemptKey),
+    displayFilter: {
+      startsWith: publishedKeyFor(uploadKey, () => "-"),
+      endsWith: `-display${extension}`,
+    },
+  };
+}
+
+/** `uploads/<propertyId>/<name>.<ext>` → `properties/<propertyId>/<name><ending>`. */
 function publishedKeyFor(uploadKey: string, ending: (ext: string) => string) {
   if (!uploadKey.startsWith(PENDING_UPLOAD_PREFIX)) {
     throw new Error(`Not an upload key: ${uploadKey}`);
@@ -75,6 +93,14 @@ export function displayKeyFor(uploadKey: string): string {
 /** Key of the thumbnail generated for an upload. */
 export function thumbnailKeyFor(uploadKey: string): string {
   return publishedKeyFor(uploadKey, () => "-thumb.webp");
+}
+
+/** Only direct children of this listing's published prefix, never URLs or another gallery. */
+export function isPublishedKeyOf(propertyId: string, key: string): boolean {
+  const prefix = `${PUBLISHED_PREFIX}${propertyId}/`;
+  return (
+    key.startsWith(prefix) && /^[\w-][\w.-]*$/.test(key.slice(prefix.length))
+  );
 }
 
 /** Whether the stored value is a key of our storage (and not a full URL, as the seed photos). */

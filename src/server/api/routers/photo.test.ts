@@ -25,7 +25,8 @@ const storage = {
 };
 let storageConfigured = true;
 
-vi.mock("~/server/services/photo-storage", () => ({
+vi.mock(import("~/server/services/photo-storage"), async (importOriginal) => ({
+  ...(await importOriginal()),
   getPhotoStorage: () => (storageConfigured ? storage : null),
 }));
 
@@ -106,7 +107,7 @@ beforeEach(() => {
     (run: (tx: typeof fakeDb) => unknown) => run(fakeDb),
   );
   fakeDb.property.findUnique.mockResolvedValue(ownListing);
-  fakeDb.$queryRaw.mockResolvedValue([]);
+  fakeDb.$queryRaw.mockResolvedValue([ownListing]);
   fakeDb.propertyImage.deleteMany.mockResolvedValue({ count: 1 });
   fakeDb.propertyImage.findMany.mockResolvedValue([]);
 });
@@ -317,12 +318,25 @@ describe("property.photos.confirm", () => {
   async function uploaded(sizeBytes = 50_000) {
     storage.sizeOf.mockResolvedValue(sizeBytes);
     storage.download.mockResolvedValue(await jpg());
+    fakeDb.propertyImage.count.mockResolvedValue(0);
+    fakeDb.propertyImage.create.mockImplementation(
+      ({
+        data,
+      }: {
+        data: Pick<typeof created, "url" | "thumbnailUrl" | "position">;
+      }) => ({
+        ...created,
+        url: data.url,
+        thumbnailUrl: data.thumbnailUrl,
+        position: data.position,
+      }),
+    );
   }
+
+  const uploadedKeys = () => storage.upload.mock.calls.map(([key]) => key);
 
   it("publishes the photo under its own keys, as cover at position 0, and deletes the upload", async () => {
     await uploaded();
-    fakeDb.propertyImage.count.mockResolvedValue(0);
-    fakeDb.propertyImage.create.mockResolvedValue(created);
 
     const photo = await makeCaller().confirm({
       propertyId: "prop_1",
@@ -330,20 +344,23 @@ describe("property.photos.confirm", () => {
       alt: "  Sala d'estar  ",
     });
 
-    expect(photo).toEqual(created);
+    const [display, thumb] = uploadedKeys();
+    expect(photo).toEqual({ ...created, url: display, thumbnailUrl: thumb });
     // Nothing is written to the upload's key: the signed URL can't replace what is published.
-    expect(
-      storage.upload.mock.calls.map(([key, , type]) => [key, type]),
-    ).toEqual([
-      [DISPLAY, "image/jpeg"],
-      [THUMB, "image/webp"],
+    expect(display).toMatch(
+      new RegExp(`^properties/prop_1/${UUID}-[a-f0-9-]{36}-display\\.jpg$`),
+    );
+    expect(thumb).toBe(display?.replace("-display.jpg", "-thumb.webp"));
+    expect(storage.upload.mock.calls.map(([, , type]) => type)).toEqual([
+      "image/jpeg",
+      "image/webp",
     ]);
     expect(fakeDb.propertyImage.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: {
           propertyId: "prop_1",
-          url: DISPLAY,
-          thumbnailUrl: THUMB,
+          url: display,
+          thumbnailUrl: thumb,
           alt: "Sala d'estar",
           mimeType: "image/jpeg",
           sizeBytes: 50_000,
@@ -360,14 +377,67 @@ describe("property.photos.confirm", () => {
     );
   });
 
-  it("locks the listing before counting its photos", async () => {
+  it("finishes both uploads on one deadline before opening the transaction and locking the listing", async () => {
     await uploaded();
-    fakeDb.propertyImage.count.mockResolvedValue(0);
-    fakeDb.propertyImage.create.mockResolvedValue(created);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
 
-    await makeCaller().confirm({ propertyId: "prop_1", key: KEY });
+    try {
+      await makeCaller().confirm({ propertyId: "prop_1", key: KEY });
 
+      expect(timeout).toHaveBeenCalledWith(20_000);
+      expect(timeout).toHaveBeenCalledBefore(storage.upload);
+      const deadline = storage.upload.mock.calls[0]![3];
+      expect(deadline).toBeInstanceOf(AbortSignal);
+      expect(storage.upload.mock.calls[1]![3]).toBe(deadline);
+    } finally {
+      timeout.mockRestore();
+    }
+    expect(storage.upload.mock.invocationCallOrder[1]).toBeLessThan(
+      fakeDb.$transaction.mock.invocationCallOrder[0]!,
+    );
     expectLockedBefore("prop_1", fakeDb.propertyImage.count);
+  });
+
+  it("removes both generated files and the upload when account deletion won the listing lock", async () => {
+    await uploaded();
+    fakeDb.$queryRaw.mockResolvedValueOnce([]);
+
+    await expect(
+      makeCaller().confirm({ propertyId: "prop_1", key: KEY }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(storage.upload).toHaveBeenCalledTimes(2);
+    expect(storage.remove).toHaveBeenCalledExactlyOnceWith([
+      ...uploadedKeys(),
+      KEY,
+    ]);
+    expect(fakeDb.propertyImage.create).not.toHaveBeenCalled();
+  });
+
+  it("cleans up even if the first PUT failed after reaching storage", async () => {
+    await uploaded();
+    storage.upload.mockRejectedValueOnce(new Error("timeout"));
+
+    await expect(
+      makeCaller().confirm({ propertyId: "prop_1", key: KEY }),
+    ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+    expect(storage.remove).toHaveBeenCalledWith([
+      uploadedKeys()[0],
+      uploadedKeys()[0]?.replace("-display.jpg", "-thumb.webp"),
+    ]);
+    expect(fakeDb.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("cleans up a partial upload without discarding the retry key", async () => {
+    await uploaded();
+    storage.upload
+      .mockResolvedValueOnce()
+      .mockRejectedValueOnce(new Error("down"));
+
+    await expect(
+      makeCaller().confirm({ propertyId: "prop_1", key: KEY }),
+    ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+    expect(storage.remove).toHaveBeenCalledExactlyOnceWith(uploadedKeys());
+    expect(fakeDb.$transaction).not.toHaveBeenCalled();
   });
 
   it("adds later photos at the end, without changing the cover", async () => {
@@ -375,12 +445,6 @@ describe("property.photos.confirm", () => {
     fakeDb.propertyImage.count
       .mockResolvedValueOnce(4) // photos of the listing
       .mockResolvedValueOnce(1); // covers
-    fakeDb.propertyImage.create.mockResolvedValue({
-      ...created,
-      position: 4,
-      isCover: false,
-    });
-
     await makeCaller().confirm({ propertyId: "prop_1", key: KEY });
 
     const [args] = fakeDb.propertyImage.create.mock.calls[0] as [
@@ -409,12 +473,37 @@ describe("property.photos.confirm", () => {
     ).resolves.toEqual(created);
     expect(fakeDb.propertyImage.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { propertyId: "prop_1", url: DISPLAY },
+        where: {
+          propertyId: "prop_1",
+          url: {
+            startsWith: `properties/prop_1/${UUID}-`,
+            endsWith: "-display.jpg",
+          },
+        },
       }),
     );
     expect(storage.download).not.toHaveBeenCalled();
+    expect(storage.upload).not.toHaveBeenCalled();
+    expect(storage.remove).not.toHaveBeenCalled();
     expect(fakeDb.propertyImage.create).not.toHaveBeenCalled();
   });
+
+  it.each(["HEAD", "GET"])(
+    "returns the winner if it deleted the original before %s",
+    async (step) => {
+      fakeDb.propertyImage.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(created);
+      storage.sizeOf.mockResolvedValue(step === "HEAD" ? null : 50_000);
+      storage.download.mockRejectedValue(new Error("missing"));
+
+      await expect(
+        makeCaller().confirm({ propertyId: "prop_1", key: KEY }),
+      ).resolves.toEqual(created);
+      expect(storage.upload).not.toHaveBeenCalled();
+      expect(storage.remove).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuses a key whose file was never uploaded", async () => {
     storage.sizeOf.mockResolvedValue(null);
@@ -437,7 +526,7 @@ describe("property.photos.confirm", () => {
       message: "Each photo can be at most 5 MB.",
     });
     expect(storage.download).not.toHaveBeenCalled();
-    expect(storage.remove).toHaveBeenCalledWith([KEY, DISPLAY, THUMB]);
+    expect(storage.remove).toHaveBeenCalledWith([KEY]);
   });
 
   it("refuses and deletes a file that isn't really a JPG or PNG", async () => {
@@ -451,7 +540,7 @@ describe("property.photos.confirm", () => {
       message: "Only JPG or PNG photos are allowed",
     });
     expect(storage.upload).not.toHaveBeenCalled();
-    expect(storage.remove).toHaveBeenCalledWith([KEY, DISPLAY, THUMB]);
+    expect(storage.remove).toHaveBeenCalledWith([KEY]);
   });
 
   it("refuses the 16th photo even if another tab got the URL first", async () => {
@@ -465,21 +554,63 @@ describe("property.photos.confirm", () => {
       message: "A listing can have at most 15 photos.",
     });
     expect(fakeDb.propertyImage.create).not.toHaveBeenCalled();
-    expect(storage.remove).toHaveBeenCalledWith([KEY, DISPLAY, THUMB]);
+    expect(storage.remove).toHaveBeenCalledWith([...uploadedKeys(), KEY]);
   });
 
-  it("returns the photo a parallel call with the same key registered meanwhile", async () => {
-    await uploaded();
-    fakeDb.propertyImage.findFirst
-      .mockResolvedValueOnce(null) // before processing
-      .mockResolvedValueOnce(created); // inside the lock
+  it.each(["duplicate", "failed thumbnail"])(
+    "keeps a concurrent winner's files after a %s for the same key",
+    async (outcome) => {
+      await uploaded();
+      const confirm = () =>
+        makeCaller().confirm({ propertyId: "prop_1", key: KEY });
+      // Let another request complete while the first one's thumbnail PUT is in flight.
+      storage.upload
+        .mockResolvedValueOnce()
+        .mockImplementationOnce(async () => {
+          const winner = await confirm();
+          fakeDb.propertyImage.findFirst.mockResolvedValue(winner);
+          if (outcome === "failed thumbnail") throw new Error("timeout");
+        });
 
-    await expect(
-      makeCaller().confirm({ propertyId: "prop_1", key: KEY }),
-    ).resolves.toEqual(created);
-    expect(fakeDb.propertyImage.create).not.toHaveBeenCalled();
-    // The published files belong to the registered photo: only the upload goes.
-    expect(storage.remove).toHaveBeenCalledWith([KEY]);
+      if (outcome === "duplicate") {
+        const result = await confirm();
+        expect(result.url).toBe(uploadedKeys()[2]);
+        expect(result.thumbnailUrl).toBe(uploadedKeys()[3]);
+      } else {
+        await expect(confirm()).rejects.toMatchObject({
+          code: "INTERNAL_SERVER_ERROR",
+        });
+      }
+      expect(fakeDb.propertyImage.create).toHaveBeenCalledOnce();
+      expect(new Set(uploadedKeys()).size).toBe(4);
+      const losingPair = uploadedKeys().slice(0, 2);
+      expect(storage.remove.mock.calls).toEqual([
+        [[KEY]],
+        [outcome === "duplicate" ? [...losingPair, KEY] : losingPair],
+      ]);
+    },
+  );
+
+  it("preserves the registered pair if the commit acknowledgement was lost", async () => {
+    await uploaded();
+    fakeDb.$transaction.mockImplementationOnce(
+      async (run: (tx: typeof fakeDb) => Promise<unknown>) => {
+        const row = await run(fakeDb);
+        // The commit becomes visible only once the listing lock is released.
+        fakeDb.$queryRaw.mockImplementationOnce(() => {
+          fakeDb.propertyImage.findFirst.mockResolvedValue(row);
+          return [ownListing];
+        });
+        throw new Error("connection lost");
+      },
+    );
+
+    const photo = await makeCaller().confirm({
+      propertyId: "prop_1",
+      key: KEY,
+    });
+    expect(photo.url).toBe(uploadedKeys()[0]);
+    expect(storage.remove).toHaveBeenCalledExactlyOnceWith([KEY]);
   });
 
   it("keeps the upload on an unexpected unique violation, so confirm can be called again", async () => {
@@ -490,11 +621,10 @@ describe("property.photos.confirm", () => {
     await expect(
       makeCaller().confirm({ propertyId: "prop_1", key: KEY }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(storage.remove).toHaveBeenCalledWith([DISPLAY, THUMB]);
+    expect(storage.remove).toHaveBeenCalledExactlyOnceWith(uploadedKeys());
 
     // The retry the docs promise works: the upload is still there.
     storage.remove.mockClear();
-    fakeDb.propertyImage.create.mockResolvedValue({ ...created, position: 2 });
     await expect(
       makeCaller().confirm({ propertyId: "prop_1", key: KEY }),
     ).resolves.toMatchObject({ position: 2 });
